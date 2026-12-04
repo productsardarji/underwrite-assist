@@ -1,0 +1,9 @@
+app_id,applicant,name,employment,stated_income,years_employed
+APP-1041,A,Priya Shah,salaried,152000,6
+APP-1042,A,Tom Becker,salaried,95000,9
+APP-1042,B,Ana Becker,salaried,98000,4
+APP-1043,A,Leo Martins,salaried,108000,3
+APP-1044,A,Grace Okafor,self_employed,118000,7
+APP-1045,A,Sam Lee,salaried,168000,11
+APP-1045,B,Jun Lee,salaried,92000,5
+APP-1046,A,Maya Roy,salaried,99000,2

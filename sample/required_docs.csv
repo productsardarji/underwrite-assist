@@ -1,0 +1,10 @@
+employment,doc_type,level
+any,application,file
+any,id,applicant
+any,bank_statement,file
+any,purchase_agreement,file
+salaried,paystub,applicant
+salaried,employment_letter,applicant
+salaried,t4,applicant
+self_employed,noa_2025,applicant
+self_employed,noa_2024,applicant

@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Underwrite Assist: AI help for mortgage underwriting, with people in charge</title>
+<style>
+:root{--ink:#17202a;--mut:#5d6b7a;--line:#e2e7ee;--bg:#f5f7fa;--acc:#1f5fd6;--ok:#14804a;--okb:#e5f5ec;--bad:#b42318;--badb:#fdeceb;--warn:#9a5b00;--warnb:#fff3df;--gray:#eef1f5}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{max-width:1040px;margin:0 auto;padding:20px 20px 6px}h1{font-size:23px;margin:0}.tag{margin:2px 0 0;color:var(--mut)}
+.status{max-width:1040px;margin:8px auto 0;padding:0 20px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--mut)}
+nav{max-width:1040px;margin:12px auto 0;padding:0 20px;display:flex;gap:6px;flex-wrap:wrap}
+nav button{border:1px solid var(--line);background:#fff;padding:7px 13px;border-radius:999px;font:inherit;cursor:pointer}nav button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+main{max-width:1040px;margin:12px auto 60px;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.card.locked{background:#f9fafb;color:var(--mut)}.card.done{border-left:4px solid var(--ok)}.card.cur{border-left:4px solid var(--acc)}
+.sh{display:flex;align-items:center;gap:10px}.sh .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--gray);text-align:center;line-height:26px;font-weight:700;font-size:13px}
+.done .n{background:var(--ok);color:#fff}.cur .n{background:var(--acc);color:#fff}.sh h3{margin:0;font-size:16px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:var(--okb);color:var(--ok)}.bad{background:var(--badb);color:var(--bad)}.warn{background:var(--warnb);color:var(--warn)}.gray{background:var(--gray);color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:6px 7px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:600}
+button.b{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer;margin:3px 6px 3px 0}
+button.b.s{background:#fff;color:var(--ink);border-color:var(--line)}button.b[disabled]{opacity:.45;cursor:not-allowed}
+.why,.note{font-size:13px;color:var(--mut)}.big{font-size:22px;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}.kpi{border:1px solid var(--line);border-radius:10px;padding:10px}.kpi .note{font-size:12.5px}
+.src{display:inline-block;font-size:11.5px;background:#eef3ff;color:#2948a8;border-radius:6px;padding:0 6px;margin-left:4px}
+.draft{border:1px dashed #b9c4d6;border-radius:10px;padding:10px 12px;background:#fbfcfe;white-space:pre-wrap;font-size:14px}
+.scan{font-family:ui-monospace,Menlo,monospace;background:#fffdf5;border:1px solid #eadfb8;border-radius:8px;padding:10px;display:inline-block}
+.scan .smudge{filter:blur(1.6px)}
+.barw{background:var(--gray);border-radius:6px;height:12px;position:relative}.barw i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:#4c7ee8}
+pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;overflow:auto;font-size:12px;white-space:pre-wrap}
+details summary{cursor:pointer;color:var(--acc)}
+</style></head>
+<body>
+<header><h1>Underwrite Assist</h1>
+<p class="tag">AI help for Maple Ridge Lending's mortgage underwriting: it <b>sorts and reads documents</b>, <b>chases what's missing</b>, <b>summarizes each file with sources</b> and <b>drafts exceptions</b>. People make every decision.</p></header>
+<div class="status"><span id="st-db" class="pill gray">Starting DuckDB…</span><span id="st-q" class="pill gray"></span><span>Maple Ridge Lending, its people and all data are invented. Rules are simplified (README section 11).</span></div>
+<nav id="nav"></nav>
+<main id="main"><div class="card">Loading the sample data into DuckDB in your browser…</div></main>
+
+<!-- ======================= SQL: the same text is run by the demo and by the Python tests ======================= -->
+<script type="text/x-sql" id="sql-load">
+CREATE OR REPLACE TABLE files AS SELECT * FROM read_csv('{{DIR}}files.csv', header=true, columns={'app_id':'VARCHAR','broker':'VARCHAR','purpose':'VARCHAR','price':'DOUBLE','down_payment':'DOUBLE','contract_rate':'DOUBLE','amort_years':'INTEGER','tax_m':'DOUBLE','heat_m':'DOUBLE','condo_m':'DOUBLE','credit_score':'INTEGER'});
+CREATE OR REPLACE TABLE applicants AS SELECT * FROM read_csv('{{DIR}}applicants.csv', header=true, columns={'app_id':'VARCHAR','applicant':'VARCHAR','name':'VARCHAR','employment':'VARCHAR','stated_income':'DOUBLE','years_employed':'INTEGER'});
+CREATE OR REPLACE TABLE debts AS SELECT * FROM read_csv('{{DIR}}debts.csv', header=true, columns={'app_id':'VARCHAR','debt':'VARCHAR','monthly':'DOUBLE','balance':'DOUBLE'});
+CREATE OR REPLACE TABLE required_docs AS SELECT * FROM read_csv('{{DIR}}required_docs.csv', header=true, columns={'employment':'VARCHAR','doc_type':'VARCHAR','level':'VARCHAR'});
+CREATE OR REPLACE TABLE docs AS SELECT * FROM read_csv('{{DIR}}docs.csv', header=true, columns={'doc_id':'VARCHAR','app_id':'VARCHAR','applicant':'VARCHAR','doc_type':'VARCHAR','arrives':'VARCHAR'});
+CREATE OR REPLACE TABLE fields AS SELECT * FROM read_csv('{{DIR}}fields.csv', header=true, columns={'doc_id':'VARCHAR','field':'VARCHAR','value':'DOUBLE','confidence':'DOUBLE'});
+CREATE OR REPLACE TABLE history AS SELECT * FROM read_csv('{{DIR}}history.csv', header=true, columns={'file_id':'VARCHAR','week':'INTEGER','grp':'VARCHAR','ai_used':'INTEGER','touch_min':'DOUBLE','cycle_hours':'DOUBLE','broker_rounds':'INTEGER','flags':'INTEGER','flags_overridden':'INTEGER','qa_defect':'INTEGER','exception':'INTEGER','exception_outside_policy':'INTEGER'});
+</script>
+<script type="text/x-sql" id="sql-reset">
+CREATE OR REPLACE TABLE docs_live AS SELECT doc_id, app_id, COALESCE(applicant, '') AS applicant, doc_type FROM docs WHERE arrives = 'initial';
+CREATE OR REPLACE TABLE confirmations (doc_id VARCHAR, field VARCHAR, value DOUBLE, who VARCHAR);
+CREATE OR REPLACE TABLE debts_live AS SELECT *, FALSE AS paid_off_at_closing FROM debts;
+CREATE OR REPLACE TABLE income_basis (app_id VARCHAR, basis VARCHAR, who VARCHAR);
+</script>
+<script type="text/x-sql" id="sql-intake">
+-- Intake: what arrived, what's missing, and which numbers need a person to check them.
+WITH need AS (
+  SELECT f.app_id, '' AS applicant, r.doc_type FROM files f JOIN required_docs r ON r.level = 'file'
+  UNION ALL
+  SELECT a.app_id, a.applicant, r.doc_type FROM applicants a JOIN required_docs r ON r.level = 'applicant' AND r.employment IN ('any', a.employment)
+), missing AS (
+  SELECT n.* FROM need n LEFT JOIN docs_live d ON d.app_id = n.app_id AND d.applicant = n.applicant AND d.doc_type = n.doc_type WHERE d.doc_id IS NULL
+), low AS (
+  SELECT d.app_id, x.doc_id, x.field, x.value, x.confidence FROM docs_live d JOIN fields x USING (doc_id)
+  LEFT JOIN confirmations c ON c.doc_id = x.doc_id AND c.field = x.field
+  WHERE x.confidence < {{MIN_CONF}} AND c.doc_id IS NULL
+)
+SELECT f.app_id, f.broker,
+  (SELECT COUNT(*) FROM docs_live d WHERE d.app_id = f.app_id) AS docs_n,
+  (SELECT COUNT(*) FROM missing m WHERE m.app_id = f.app_id) AS missing_n,
+  COALESCE((SELECT string_agg(m.doc_type || CASE WHEN m.applicant <> '' THEN ' (' || m.applicant || ')' ELSE '' END, ', ' ORDER BY m.doc_type) FROM missing m WHERE m.app_id = f.app_id), '') AS missing_list,
+  (SELECT COUNT(*) FROM low l WHERE l.app_id = f.app_id) AS low_n,
+  CASE WHEN (SELECT COUNT(*) FROM missing m WHERE m.app_id = f.app_id) > 0 THEN 'missing documents'
+       WHEN (SELECT COUNT(*) FROM low l WHERE l.app_id = f.app_id) > 0 THEN 'needs a check'
+       ELSE 'ready' END AS status
+FROM files f ORDER BY f.app_id;
+</script>
+<script type="text/x-sql" id="sql-low-confidence">
+SELECT d.app_id, d.applicant, d.doc_type, x.doc_id, x.field, x.value, x.confidence
+FROM docs_live d JOIN fields x USING (doc_id)
+LEFT JOIN confirmations c ON c.doc_id = x.doc_id AND c.field = x.field
+WHERE x.confidence < {{MIN_CONF}} AND c.doc_id IS NULL ORDER BY d.app_id, x.doc_id;
+</script>
+<script type="text/x-sql" id="sql-income">
+-- Documented income per applicant. Salaried: the employment letter. Self-employed: the average of the last two notices of assessment.
+-- A confirmed value always wins over what was read from the document.
+WITH v AS (
+  SELECT d.app_id, d.applicant, d.doc_type, d.doc_id, COALESCE(c.value, x.value) AS value, x.confidence, c.doc_id IS NOT NULL AS confirmed
+  FROM docs_live d JOIN fields x ON x.doc_id = d.doc_id AND x.field = 'annual_income'
+  LEFT JOIN confirmations c ON c.doc_id = x.doc_id AND c.field = x.field
+)
+SELECT a.app_id, a.applicant, a.name, a.employment, a.stated_income, a.years_employed,
+  CASE WHEN a.employment = 'salaried' THEN (SELECT value FROM v WHERE v.app_id = a.app_id AND v.applicant = a.applicant AND v.doc_type = 'employment_letter')
+       ELSE (SELECT AVG(value) FROM v WHERE v.app_id = a.app_id AND v.applicant = a.applicant AND v.doc_type IN ('noa_2025','noa_2024') HAVING COUNT(*) = 2) END AS documented_income,
+  CASE WHEN a.employment = 'salaried' THEN (SELECT doc_id FROM v WHERE v.app_id = a.app_id AND v.applicant = a.applicant AND v.doc_type = 'employment_letter')
+       ELSE (SELECT string_agg(doc_id, ' + ' ORDER BY doc_id) FROM v WHERE v.app_id = a.app_id AND v.applicant = a.applicant AND v.doc_type IN ('noa_2025','noa_2024')) END AS source_docs
+FROM applicants a ORDER BY a.app_id, a.applicant;
+</script>
+<script type="text/x-sql" id="sql-ratios">
+-- Canadian affordability, simplified (README section 11). Every input is shown next to its source.
+WITH inc AS ({{INCOME_SQL}}),
+used AS (
+  SELECT i.app_id,
+    SUM(CASE WHEN COALESCE(b.basis, 'documented') = 'stated' THEN i.stated_income ELSE i.documented_income END) AS income_used,
+    SUM(i.documented_income) AS documented_total, SUM(i.stated_income) AS stated_total,
+    MAX(ABS(i.stated_income - i.documented_income) / i.stated_income) AS worst_mismatch,
+    COALESCE(MAX(b.basis), 'documented') AS basis
+  FROM inc i LEFT JOIN income_basis b ON b.app_id = i.app_id GROUP BY i.app_id
+), base AS (
+  SELECT f.*, u.income_used, u.documented_total, u.stated_total, u.worst_mismatch, u.basis,
+    (f.price - f.down_payment) / f.price AS ltv,
+    GREATEST(f.contract_rate + 2, 5.25)::DOUBLE AS qualifying_rate,
+    CAST(CASE WHEN (f.price - f.down_payment) / f.price > 0.90 THEN 0.040 WHEN (f.price - f.down_payment) / f.price > 0.85 THEN 0.031
+         WHEN (f.price - f.down_payment) / f.price > 0.80 THEN 0.028 ELSE 0 END AS DOUBLE) AS insurance_premium,
+    (SELECT COALESCE(SUM(monthly), 0) FROM debts_live d WHERE d.app_id = f.app_id AND NOT d.paid_off_at_closing) AS other_debts_m
+  FROM files f JOIN used u USING (app_id)
+), pay AS (
+  SELECT *, (price - down_payment) * (1 + insurance_premium) AS loan,
+    power(1 + qualifying_rate / 200, 1.0 / 6) - 1 AS r_m, amort_years * 12 AS n
+  FROM base
+), r AS (
+  SELECT *, loan * r_m / (1 - power(1 + r_m, -n)) AS payment_m FROM pay
+)
+SELECT app_id, broker, price, down_payment, ltv, ltv > 0.80 AS insured, insurance_premium, loan, contract_rate, qualifying_rate, amort_years,
+  payment_m, tax_m, heat_m, condo_m, other_debts_m, credit_score, income_used, documented_total, stated_total, worst_mismatch, basis,
+  (payment_m + tax_m + heat_m + 0.5 * condo_m) / (income_used / 12) AS gds,
+  (payment_m + tax_m + heat_m + 0.5 * condo_m + other_debts_m) / (income_used / 12) AS tds,
+  concat_ws('; ',
+    CASE WHEN (payment_m + tax_m + heat_m + 0.5 * condo_m) / (income_used / 12) > {{GDS_MAX}} THEN 'GDS over ' || CAST(ROUND({{GDS_MAX}} * 100) AS INTEGER) || '%' END,
+    CASE WHEN (payment_m + tax_m + heat_m + 0.5 * condo_m + other_debts_m) / (income_used / 12) > {{TDS_MAX}} THEN 'TDS over ' || CAST(ROUND({{TDS_MAX}} * 100) AS INTEGER) || '%' END,
+    CASE WHEN ltv > 0.95 THEN 'LTV over 95%' END,
+    CASE WHEN ltv > 0.80 AND amort_years > 25 THEN 'Insured amortization over 25 years' END,
+    CASE WHEN ltv > 0.80 AND credit_score < 600 THEN 'Credit under 600 for an insured loan' END) AS breaches
+FROM r ORDER BY app_id;
+</script>
+<script type="text/x-sql" id="sql-routing">
+-- Who can approve an exception. Small ratio breaches: a senior underwriter. Anything bigger, or any other rule: credit committee.
+SELECT app_id, breaches,
+  GREATEST(gds - {{GDS_MAX}}, tds - {{TDS_MAX}}, 0) * 100 AS points_over,
+  CASE WHEN breaches = '' THEN 'none'
+       WHEN regexp_matches(breaches, 'LTV|amortization|Credit') THEN 'Credit committee'
+       WHEN GREATEST(gds - {{GDS_MAX}}, tds - {{TDS_MAX}}) * 100 <= 2 THEN 'Senior underwriter'
+       ELSE 'Credit committee' END AS approval_level
+FROM ({{RATIOS_SQL}});
+</script>
+<script type="text/x-sql" id="sql-factors">
+-- Compensating factors for an exception, each with where it comes from.
+SELECT 'Credit score ' || f.credit_score AS factor, 'credit bureau' AS source FROM files f WHERE f.app_id = '{{APP}}' AND f.credit_score >= 760
+UNION ALL
+SELECT 'Savings after the down payment: $' || format('{:,}', CAST(x.value AS INTEGER)), d.doc_id || ' (bank statement)' FROM docs_live d JOIN fields x USING (doc_id)
+  WHERE d.app_id = '{{APP}}' AND x.field = 'savings_after_down' AND x.value >= 30000
+UNION ALL
+SELECT a.name || ': ' || a.years_employed || ' years with the same employer', COALESCE((SELECT doc_id FROM docs_live d WHERE d.app_id = a.app_id AND d.applicant = a.applicant AND d.doc_type = 'employment_letter'), 'application') || ' (employment letter)'
+  FROM applicants a WHERE a.app_id = '{{APP}}' AND a.years_employed >= 5;
+</script>
+<script type="text/x-sql" id="sql-value">
+-- Pilot vs control over 8 weeks. Cost per file = underwriter time at ${{RATE}}/hour + ${{AI_COST}} of AI per pilot file (Assumptions).
+SELECT grp, COUNT(*) AS files,
+  AVG(ai_used) AS adoption,
+  AVG(touch_min) AS touch_min, STDDEV_SAMP(touch_min) AS touch_sd,
+  AVG(cycle_hours) AS cycle_hours, STDDEV_SAMP(cycle_hours) AS cycle_sd,
+  AVG(broker_rounds) AS broker_rounds,
+  AVG(CASE WHEN broker_rounds >= 2 THEN 1 ELSE 0 END) AS rework_rate,
+  CAST(SUM(flags_overridden) AS DOUBLE) / NULLIF(CAST(SUM(flags) AS DOUBLE), 0) AS override_rate,
+  AVG(qa_defect) AS qa_defect_rate,
+  CAST(SUM(exception_outside_policy) AS BIGINT) AS exceptions_outside_policy,
+  AVG(touch_min) / 60 * {{RATE}} + CASE WHEN grp = 'pilot' THEN {{AI_COST}} ELSE 0 END AS cost_per_file
+FROM history GROUP BY grp ORDER BY grp DESC;
+</script>
+<script type="text/x-sql" id="sql-adoption-by-week">
+SELECT week, AVG(ai_used) AS adoption, AVG(touch_min) FILTER (WHERE ai_used = 1) AS touch_with_ai FROM history WHERE grp = 'pilot' GROUP BY week ORDER BY week;
+</script>
+<script type="text/x-sql" id="sql-actions">
+-- Actions people take. Each one is checked against the permission table first.
+-- name: confirm
+INSERT INTO confirmations VALUES ('{{DOC}}', '{{FIELD}}', {{VALUE}}, '{{WHO}}');
+-- name: upload
+INSERT INTO docs_live SELECT doc_id, app_id, COALESCE(applicant, ''), doc_type FROM docs WHERE app_id = '{{APP}}' AND doc_type = '{{TYPE}}' AND arrives = 'broker_upload';
+-- name: set_basis
+DELETE FROM income_basis WHERE app_id = '{{APP}}';
+INSERT INTO income_basis VALUES ('{{APP}}', '{{BASIS}}', '{{WHO}}');
+-- name: pay_off
+UPDATE debts_live SET paid_off_at_closing = TRUE WHERE app_id = '{{APP}}' AND debt = '{{DEBT}}';
+</script>
+
+<!-- ======================= Sample data (generated by src/generate_sample.py, embedded by src/embed_sample.py) ======================= -->
+<script type="text/csv" id="csv-files">
+app_id,broker,purpose,price,down_payment,contract_rate,amort_years,tax_m,heat_m,condo_m,credit_score
+APP-1041,Raj Malhotra,purchase,640000,128000,4.39,25,310,110,0,762
+APP-1042,Raj Malhotra,purchase,780000,78000,4.49,25,380,120,0,781
+APP-1043,Raj Malhotra,purchase,455000,45500,4.59,25,240,90,410,724
+APP-1044,Dana Brooks,purchase,520000,104000,4.39,25,275,100,0,748
+APP-1045,Dana Brooks,purchase,910000,227500,4.29,30,460,140,0,802
+APP-1046,Dana Brooks,purchase,395000,39500,4.69,25,210,85,360,688
+</script>
+<script type="text/csv" id="csv-applicants">
+app_id,applicant,name,employment,stated_income,years_employed
+APP-1041,A,Priya Shah,salaried,152000,6
+APP-1042,A,Tom Becker,salaried,95000,9
+APP-1042,B,Ana Becker,salaried,98000,4
+APP-1043,A,Leo Martins,salaried,108000,3
+APP-1044,A,Grace Okafor,self_employed,118000,7
+APP-1045,A,Sam Lee,salaried,168000,11
+APP-1045,B,Jun Lee,salaried,92000,5
+APP-1046,A,Maya Roy,salaried,99000,2
+</script>
+<script type="text/csv" id="csv-debts">
+app_id,debt,monthly,balance
+APP-1041,Car loan,480,14800
+APP-1042,Car loan,620,4200
+APP-1042,Student loan,410,18900
+APP-1042,Credit cards (3% of balance),428,14270
+APP-1043,Credit cards (3% of balance),210,7000
+APP-1044,Line of credit,350,22000
+APP-1045,Car loan,700,26000
+APP-1046,Student loan,300,12500
+</script>
+<script type="text/csv" id="csv-required_docs">
+employment,doc_type,level
+any,application,file
+any,id,applicant
+any,bank_statement,file
+any,purchase_agreement,file
+salaried,paystub,applicant
+salaried,employment_letter,applicant
+salaried,t4,applicant
+self_employed,noa_2025,applicant
+self_employed,noa_2024,applicant
+</script>
+<script type="text/csv" id="csv-docs">
+doc_id,app_id,applicant,doc_type,arrives
+D001,APP-1041,,application,initial
+D002,APP-1041,,purchase_agreement,initial
+D003,APP-1041,,bank_statement,initial
+D004,APP-1041,A,id,initial
+D005,APP-1041,A,paystub,initial
+D006,APP-1041,A,employment_letter,initial
+D007,APP-1041,A,t4,initial
+D008,APP-1042,,application,initial
+D009,APP-1042,,purchase_agreement,initial
+D010,APP-1042,,bank_statement,initial
+D011,APP-1042,A,id,initial
+D012,APP-1042,A,paystub,initial
+D013,APP-1042,A,employment_letter,initial
+D014,APP-1042,A,t4,initial
+D015,APP-1042,B,id,initial
+D016,APP-1042,B,paystub,initial
+D017,APP-1042,B,employment_letter,initial
+D018,APP-1042,B,t4,initial
+D019,APP-1043,,application,initial
+D020,APP-1043,,purchase_agreement,initial
+D021,APP-1043,,bank_statement,broker_upload
+D022,APP-1043,A,id,initial
+D023,APP-1043,A,paystub,initial
+D024,APP-1043,A,employment_letter,broker_upload
+D025,APP-1043,A,t4,initial
+D026,APP-1044,,application,initial
+D027,APP-1044,,purchase_agreement,initial
+D028,APP-1044,,bank_statement,initial
+D029,APP-1044,A,id,initial
+D030,APP-1044,A,noa_2025,initial
+D031,APP-1044,A,noa_2024,initial
+D032,APP-1045,,application,initial
+D033,APP-1045,,purchase_agreement,initial
+D034,APP-1045,,bank_statement,initial
+D035,APP-1045,A,id,initial
+D036,APP-1045,A,paystub,initial
+D037,APP-1045,A,employment_letter,initial
+D038,APP-1045,A,t4,initial
+D039,APP-1045,B,id,initial
+D040,APP-1045,B,paystub,initial
+D041,APP-1045,B,employment_letter,initial
+D042,APP-1045,B,t4,initial
+D043,APP-1046,,application,initial
+D044,APP-1046,,purchase_agreement,initial
+D045,APP-1046,,bank_statement,initial
+D046,APP-1046,A,id,initial
+D047,APP-1046,A,paystub,initial
+D048,APP-1046,A,employment_letter,initial
+D049,APP-1046,A,t4,initial
+</script>
+<script type="text/csv" id="csv-fields">
+doc_id,field,value,confidence
+D002,purchase_price,640000,0.98
+D003,savings_after_down,41000,0.94
+D005,annual_income,152000,0.94
+D006,annual_income,152000,0.98
+D006,years_employed,6,0.97
+D007,annual_income,152000,0.93
+D009,purchase_price,780000,0.98
+D010,savings_after_down,38000,0.95
+D012,annual_income,82400,0.95
+D013,annual_income,82400,0.93
+D013,years_employed,9,0.97
+D014,annual_income,82400,0.94
+D016,annual_income,98000,0.95
+D017,annual_income,98000,0.98
+D017,years_employed,4,0.97
+D018,annual_income,98000,0.91
+D020,purchase_price,455000,0.98
+D021,savings_after_down,16500,0.95
+D023,annual_income,108000,0.92
+D024,annual_income,108000,0.97
+D024,years_employed,3,0.97
+D025,annual_income,108000,0.91
+D027,purchase_price,520000,0.98
+D028,savings_after_down,52000,0.97
+D030,annual_income,71200,0.62
+D031,annual_income,114800,0.94
+D033,purchase_price,910000,0.98
+D034,savings_after_down,61000,0.96
+D036,annual_income,168000,0.9
+D037,annual_income,168000,0.99
+D037,years_employed,11,0.97
+D038,annual_income,168000,0.97
+D040,annual_income,92000,0.95
+D041,annual_income,92000,0.96
+D041,years_employed,5,0.97
+D042,annual_income,92000,0.91
+D044,purchase_price,395000,0.98
+D045,savings_after_down,9800,0.9
+D047,annual_income,99000,0.94
+D048,annual_income,99000,0.92
+D048,years_employed,2,0.97
+D049,annual_income,99000,0.91
+</script>
+<script type="text/csv" id="csv-history">
+file_id,week,grp,ai_used,touch_min,cycle_hours,broker_rounds,flags,flags_overridden,qa_defect,exception,exception_outside_policy
+H0001,1,pilot,1,83.4,21.9,1,1,0,0,0,0
+H0002,1,pilot,1,77.8,68.8,1,0,0,0,0,0
+H0003,1,pilot,1,66.7,38.9,1,2,0,0,1,0
+H0004,1,pilot,1,53.9,40.6,2,3,0,0,0,0
+H0005,1,pilot,1,82.3,42.3,1,0,0,1,0,0
+H0006,1,pilot,1,64.5,32.7,1,1,0,0,0,0
+H0007,1,pilot,1,34.4,64.0,2,2,1,0,0,0
+H0008,1,pilot,0,104.1,64.8,2,0,0,0,0,0
+H0009,1,pilot,1,47.7,27.3,0,1,0,0,0,0
+H0010,1,pilot,1,71.6,36.6,0,3,1,0,0,0
+H0011,1,pilot,1,50.7,36.9,0,1,0,0,0,0
+H0012,1,pilot,1,84.5,39.3,1,2,0,0,0,0
+H0013,1,pilot,0,101.7,65.4,2,0,0,0,0,0
+H0014,1,pilot,0,98.8,61.2,2,0,0,0,0,0
+H0015,1,pilot,1,66.2,51.2,2,2,0,0,0,0
+H0016,1,pilot,1,71.2,50.8,1,1,0,0,0,0
+H0017,1,pilot,1,66.6,35.1,1,0,0,0,0,0
+H0018,1,pilot,0,100.8,79.2,3,0,0,0,0,0
+H0019,1,pilot,0,96.9,65.2,1,0,0,0,0,0
+H0020,1,pilot,0,97.4,65.9,1,0,0,0,0,0
+H0021,1,pilot,0,90.3,71.1,3,0,0,0,0,0
+H0022,1,pilot,0,100.4,57.2,2,0,0,0,0,0
+H0023,1,pilot,1,71.1,38.0,1,0,0,0,0,0
+H0024,1,pilot,0,100.6,58.2,1,0,0,0,0,0
+H0025,1,pilot,1,61.4,47.6,2,2,0,0,0,0
+H0026,1,pilot,0,112.2,75.1,2,0,0,0,0,0
+H0027,1,pilot,0,90.2,72.0,3,0,0,0,0,0
+H0028,1,pilot,0,110.9,44.6,2,0,0,0,0,0
+H0029,1,pilot,1,66.5,35.2,2,3,0,0,0,0
+H0030,1,pilot,0,114.1,78.1,2,0,0,0,0,0
+H0031,1,control,0,91.7,62.1,3,0,0,0,0,0
+H0032,1,control,0,96.2,59.0,2,0,0,0,0,0
+H0033,1,control,0,110.9,74.6,2,0,0,0,0,0
+H0034,1,control,0,115.0,68.8,2,0,0,0,0,0
+H0035,1,control,0,98.8,55.6,1,0,0,0,0,0
+H0036,1,control,0,103.2,52.6,1,0,0,0,0,0
+H0037,1,control,0,118.7,72.0,3,0,0,0,0,0
+H0038,1,control,0,94.5,64.4,1,0,0,0,0,0
+H0039,1,control,0,121.7,59.9,2,0,0,0,0,0
+H0040,1,control,0,90.5,80.7,1,0,0,0,0,0
+H0041,1,control,0,113.5,62.8,1,0,0,0,1,0
+H0042,1,control,0,111.3,81.0,1,0,0,0,0,0
+H0043,1,control,0,103.5,63.5,2,0,0,0,0,0
+H0044,1,control,0,103.9,86.0,2,0,0,0,0,0
+H0045,1,control,0,100.6,52.6,2,0,0,0,0,0
+H0046,1,control,0,99.6,74.0,3,0,0,0,0,0
+H0047,1,control,0,77.2,53.9,2,0,0,0,0,0
+H0048,1,control,0,93.8,51.9,1,0,0,0,0,0
+H0049,1,control,0,73.6,65.5,2,0,0,0,0,0
+H0050,1,control,0,124.9,61.1,2,0,0,0,0,0
+H0051,1,control,0,101.6,70.2,3,0,0,1,0,0
+H0052,1,control,0,107.7,65.4,2,0,0,0,0,0
+H0053,1,control,0,111.1,70.5,2,0,0,0,0,0
+H0054,1,control,0,108.7,66.3,3,0,0,0,0,0
+H0055,1,control,0,91.3,83.1,2,0,0,0,0,0
+H0056,1,control,0,84.9,71.9,2,0,0,1,0,0
+H0057,1,control,0,92.6,55.1,0,0,0,1,0,0
+H0058,1,control,0,105.8,59.4,2,0,0,0,0,0
+H0059,1,control,0,80.2,47.8,1,0,0,0,0,0
+H0060,1,control,0,88.4,75.9,3,0,0,0,0,0
+H0061,2,pilot,1,79.3,39.2,1,1,0,0,0,0
+H0062,2,pilot,0,113.6,73.2,2,0,0,0,0,0
+H0063,2,pilot,0,109.7,67.0,2,0,0,0,1,0
+H0064,2,pilot,0,126.5,65.5,1,0,0,0,0,0
+H0065,2,pilot,0,113.3,57.8,2,0,0,0,1,0
+H0066,2,pilot,1,39.9,27.4,1,1,0,0,1,0
+H0067,2,pilot,0,81.0,52.2,1,0,0,0,0,0
+H0068,2,pilot,1,69.1,51.2,1,0,0,0,0,0
+H0069,2,pilot,1,79.4,30.5,1,1,0,1,0,0
+H0070,2,pilot,0,109.8,75.0,2,0,0,0,0,0
+H0071,2,pilot,1,76.5,64.9,2,3,0,0,0,0
+H0072,2,pilot,1,70.9,55.9,2,1,0,0,0,0
+H0073,2,pilot,0,95.9,58.9,1,0,0,0,1,0
+H0074,2,pilot,1,53.8,38.3,1,2,0,0,0,0
+H0075,2,pilot,0,101.0,61.3,2,0,0,0,0,0
+H0076,2,pilot,1,72.9,42.4,1,3,1,0,0,0
+H0077,2,pilot,1,76.8,35.1,1,2,0,0,0,0
+H0078,2,pilot,1,72.5,34.6,1,3,1,0,1,0
+H0079,2,pilot,0,112.5,79.1,3,0,0,0,1,0
+H0080,2,pilot,0,118.3,63.3,1,0,0,0,0,0
+H0081,2,pilot,1,57.9,27.0,0,2,1,0,0,0
+H0082,2,pilot,1,89.7,35.3,1,2,1,0,0,0
+H0083,2,pilot,1,80.3,14.0,1,1,1,0,0,0
+H0084,2,pilot,0,109.3,92.0,3,0,0,0,0,0
+H0085,2,pilot,1,61.9,43.4,1,1,1,0,0,0
+H0086,2,pilot,1,57.9,49.9,1,3,0,0,0,0
+H0087,2,pilot,1,51.6,34.1,1,2,0,0,0,0
+H0088,2,pilot,1,83.5,44.6,1,1,0,0,0,0
+H0089,2,pilot,0,102.7,65.9,2,0,0,1,0,0
+H0090,2,pilot,1,71.3,18.1,1,1,0,0,0,0
+H0091,2,control,0,94.5,57.7,2,0,0,0,1,0
+H0092,2,control,0,123.2,85.2,3,0,0,0,0,0
+H0093,2,control,0,107.4,73.2,3,0,0,0,0,0
+H0094,2,control,0,129.5,73.5,3,0,0,0,0,0
+H0095,2,control,0,117.0,63.2,2,0,0,0,1,0
+H0096,2,control,0,108.6,79.8,3,0,0,0,0,0
+H0097,2,control,0,96.7,79.5,3,0,0,0,1,0
+H0098,2,control,0,108.5,79.6,2,0,0,0,0,0
+H0099,2,control,0,112.2,64.7,2,0,0,0,0,0
+H0100,2,control,0,90.8,49.5,1,0,0,0,0,0
+H0101,2,control,0,80.7,63.3,2,0,0,0,0,0
+H0102,2,control,0,115.5,61.8,2,0,0,0,0,0
+H0103,2,control,0,94.8,61.5,2,0,0,0,0,0
+H0104,2,control,0,110.0,53.7,1,0,0,0,0,0
+H0105,2,control,0,105.6,57.6,1,0,0,0,0,0
+H0106,2,control,0,106.9,48.4,1,0,0,0,0,0
+H0107,2,control,0,120.2,66.9,2,0,0,0,0,0
+H0108,2,control,0,98.3,63.8,2,0,0,0,0,0
+H0109,2,control,0,103.5,58.2,1,0,0,0,0,0
+H0110,2,control,0,113.9,57.0,2,0,0,0,0,0
+H0111,2,control,0,96.3,44.0,1,0,0,0,0,0
+H0112,2,control,0,98.8,67.0,1,0,0,0,0,0
+H0113,2,control,0,113.1,75.3,1,0,0,0,0,0
+H0114,2,control,0,81.3,50.3,2,0,0,0,0,0
+H0115,2,control,0,118.0,82.7,3,0,0,0,0,0
+H0116,2,control,0,103.2,69.4,2,0,0,0,1,0
+H0117,2,control,0,101.5,56.7,2,0,0,0,1,0
+H0118,2,control,0,84.6,61.1,1,0,0,0,1,0
+H0119,2,control,0,110.9,67.3,2,0,0,0,0,0
+H0120,2,control,0,114.0,71.7,2,0,0,0,0,0
+H0121,3,pilot,0,97.3,78.2,3,0,0,0,0,0
+H0122,3,pilot,0,89.4,75.5,2,0,0,0,0,0
+H0123,3,pilot,1,100.3,48.8,2,2,1,0,0,0
+H0124,3,pilot,0,90.9,68.5,3,0,0,0,0,0
+H0125,3,pilot,0,83.2,86.1,3,0,0,0,0,0
+H0126,3,pilot,0,128.1,50.6,1,0,0,0,0,0
+H0127,3,pilot,1,76.8,48.8,2,2,0,0,0,0
+H0128,3,pilot,1,73.9,42.7,2,2,1,0,0,0
+H0129,3,pilot,0,100.4,57.0,2,0,0,0,0,0
+H0130,3,pilot,1,76.5,36.4,0,3,2,0,0,0
+H0131,3,pilot,0,103.5,65.0,1,0,0,0,0,0
+H0132,3,pilot,1,78.5,42.3,1,0,0,0,0,0
+H0133,3,pilot,0,110.6,51.3,2,0,0,0,0,0
+H0134,3,pilot,0,80.3,64.7,2,0,0,0,0,0
+H0135,3,pilot,1,63.9,33.4,2,3,2,0,0,0
+H0136,3,pilot,0,107.8,74.3,2,0,0,0,0,0
+H0137,3,pilot,1,69.2,44.5,1,0,0,0,0,0
+H0138,3,pilot,0,114.1,70.7,2,0,0,0,0,0
+H0139,3,pilot,1,85.2,36.2,1,2,0,0,0,0
+H0140,3,pilot,1,48.9,45.2,1,3,1,0,0,0
+H0141,3,pilot,1,81.0,55.3,2,2,0,0,0,0
+H0142,3,pilot,0,93.9,73.9,3,0,0,0,0,0
+H0143,3,pilot,1,54.9,36.7,0,3,0,0,0,0
+H0144,3,pilot,1,80.1,37.2,1,0,0,0,0,0
+H0145,3,pilot,0,129.8,62.3,2,0,0,0,0,0
+H0146,3,pilot,0,99.7,77.7,2,0,0,0,0,0
+H0147,3,pilot,1,71.2,49.3,1,1,0,0,0,0
+H0148,3,pilot,1,105.3,21.1,0,0,0,0,0,0
+H0149,3,pilot,1,61.1,31.2,1,1,0,0,0,0
+H0150,3,pilot,0,111.1,77.2,3,0,0,0,0,0
+H0151,3,control,0,91.2,55.3,2,0,0,0,0,0
+H0152,3,control,0,114.3,55.6,2,0,0,0,0,0
+H0153,3,control,0,112.8,55.4,2,0,0,0,0,0
+H0154,3,control,0,111.3,56.5,1,0,0,0,0,0
+H0155,3,control,0,125.2,77.8,2,0,0,0,0,0
+H0156,3,control,0,90.7,77.4,2,0,0,0,0,0
+H0157,3,control,0,88.4,63.7,2,0,0,0,0,0
+H0158,3,control,0,106.8,73.7,2,0,0,0,0,0
+H0159,3,control,0,132.0,87.0,3,0,0,0,0,0
+H0160,3,control,0,99.7,60.0,2,0,0,0,0,0
+H0161,3,control,0,109.2,67.2,2,0,0,0,0,0
+H0162,3,control,0,97.1,66.0,2,0,0,0,0,0
+H0163,3,control,0,131.5,69.6,2,0,0,0,0,0
+H0164,3,control,0,91.1,66.6,2,0,0,0,0,0
+H0165,3,control,0,71.4,76.1,2,0,0,0,0,0
+H0166,3,control,0,101.7,65.0,3,0,0,0,0,0
+H0167,3,control,0,94.4,82.7,3,0,0,0,0,0
+H0168,3,control,0,129.4,61.7,2,0,0,0,1,0
+H0169,3,control,0,121.7,66.5,3,0,0,0,0,0
+H0170,3,control,0,131.7,84.4,3,0,0,0,0,0
+H0171,3,control,0,112.8,61.0,2,0,0,0,0,0
+H0172,3,control,0,124.6,79.2,2,0,0,0,0,0
+H0173,3,control,0,88.7,52.5,1,0,0,0,0,0
+H0174,3,control,0,98.6,59.7,2,0,0,0,1,0
+H0175,3,control,0,119.0,55.1,2,0,0,0,0,0
+H0176,3,control,0,101.0,72.7,2,0,0,0,1,0
+H0177,3,control,0,98.9,74.2,3,0,0,0,0,0
+H0178,3,control,0,115.3,57.9,3,0,0,1,0,0
+H0179,3,control,0,104.1,67.6,1,0,0,0,0,0
+H0180,3,control,0,96.9,59.3,2,0,0,0,0,0
+H0181,4,pilot,1,41.0,33.6,1,1,0,0,1,0
+H0182,4,pilot,1,52.5,28.1,1,2,0,0,0,0
+H0183,4,pilot,1,53.6,49.8,1,0,0,0,0,0
+H0184,4,pilot,1,72.2,39.4,1,3,0,0,1,0
+H0185,4,pilot,1,76.7,33.4,2,1,1,0,0,0
+H0186,4,pilot,0,93.3,50.4,2,0,0,0,0,0
+H0187,4,pilot,1,54.4,38.1,1,3,1,0,0,0
+H0188,4,pilot,1,84.4,31.0,0,1,1,0,0,0
+H0189,4,pilot,1,69.7,51.7,2,2,0,0,0,0
+H0190,4,pilot,0,114.9,72.1,3,0,0,0,1,0
+H0191,4,pilot,0,98.8,67.1,2,0,0,0,0,0
+H0192,4,pilot,1,79.9,56.1,2,0,0,0,0,0
+H0193,4,pilot,0,127.8,65.9,1,0,0,0,0,0
+H0194,4,pilot,1,92.9,48.9,2,1,0,0,0,0
+H0195,4,pilot,1,71.5,42.5,2,1,0,0,0,0
+H0196,4,pilot,1,82.2,30.0,1,2,0,0,0,0
+H0197,4,pilot,1,62.2,40.5,1,2,1,0,1,0
+H0198,4,pilot,0,106.9,57.7,2,0,0,0,0,0
+H0199,4,pilot,1,83.1,26.0,0,3,2,1,0,0
+H0200,4,pilot,1,86.1,36.7,1,2,0,0,0,0
+H0201,4,pilot,0,89.1,73.1,2,0,0,0,1,0
+H0202,4,pilot,1,80.8,34.8,1,0,0,0,0,0
+H0203,4,pilot,1,69.7,28.2,0,1,0,0,0,0
+H0204,4,pilot,0,99.6,69.2,1,0,0,0,0,0
+H0205,4,pilot,1,51.8,44.7,1,2,0,0,0,0
+H0206,4,pilot,1,63.2,27.4,1,2,0,0,0,0
+H0207,4,pilot,0,92.8,77.7,3,0,0,0,0,0
+H0208,4,pilot,1,63.9,42.2,0,2,0,0,1,0
+H0209,4,pilot,1,82.1,37.0,1,1,0,0,0,0
+H0210,4,pilot,0,124.7,76.7,3,0,0,0,1,0
+H0211,4,control,0,120.7,63.5,2,0,0,0,0,0
+H0212,4,control,0,100.7,65.3,1,0,0,0,0,0
+H0213,4,control,0,99.5,55.8,2,0,0,1,0,0
+H0214,4,control,0,104.5,72.9,2,0,0,0,0,0
+H0215,4,control,0,139.0,69.3,1,0,0,0,0,0
+H0216,4,control,0,104.4,82.0,3,0,0,0,0,0
+H0217,4,control,0,107.2,67.4,2,0,0,0,0,0
+H0218,4,control,0,105.7,69.2,2,0,0,0,0,0
+H0219,4,control,0,93.3,76.5,3,0,0,0,0,0
+H0220,4,control,0,93.0,56.8,2,0,0,0,0,0
+H0221,4,control,0,95.5,56.6,1,0,0,0,0,0
+H0222,4,control,0,75.4,60.9,2,0,0,0,0,0
+H0223,4,control,0,102.3,59.3,2,0,0,0,0,0
+H0224,4,control,0,94.0,66.9,1,0,0,0,0,0
+H0225,4,control,0,95.1,63.7,2,0,0,0,0,0
+H0226,4,control,0,95.9,64.2,2,0,0,0,0,0
+H0227,4,control,0,120.2,73.4,3,0,0,0,0,0
+H0228,4,control,0,112.2,78.6,2,0,0,0,0,0
+H0229,4,control,0,95.4,64.4,1,0,0,0,0,0
+H0230,4,control,0,99.1,58.3,2,0,0,0,0,0
+H0231,4,control,0,130.5,86.1,4,0,0,0,0,0
+H0232,4,control,0,97.3,57.3,2,0,0,0,0,0
+H0233,4,control,0,109.3,74.8,2,0,0,0,0,0
+H0234,4,control,0,110.2,80.2,2,0,0,0,0,0
+H0235,4,control,0,85.4,67.5,2,0,0,0,0,0
+H0236,4,control,0,115.2,56.1,2,0,0,0,0,0
+H0237,4,control,0,96.7,71.3,2,0,0,0,0,0
+H0238,4,control,0,96.6,70.7,2,0,0,0,0,0
+H0239,4,control,0,87.0,66.6,2,0,0,0,0,0
+H0240,4,control,0,105.4,74.2,3,0,0,0,0,0
+H0241,5,pilot,0,101.0,59.1,2,0,0,0,0,0
+H0242,5,pilot,1,82.4,31.9,1,1,0,0,0,0
+H0243,5,pilot,1,79.3,30.9,0,1,0,0,0,0
+H0244,5,pilot,1,70.9,36.9,1,3,1,1,0,0
+H0245,5,pilot,0,110.0,44.9,1,0,0,0,0,0
+H0246,5,pilot,0,118.9,87.1,3,0,0,0,0,0
+H0247,5,pilot,1,70.6,32.3,1,3,0,0,0,0
+H0248,5,pilot,1,63.3,41.1,1,2,0,0,0,0
+H0249,5,pilot,1,76.1,40.3,1,1,1,0,0,0
+H0250,5,pilot,1,80.4,29.9,0,2,0,0,1,0
+H0251,5,pilot,1,85.1,31.0,1,3,0,0,0,0
+H0252,5,pilot,1,62.1,10.4,0,2,0,0,1,0
+H0253,5,pilot,1,51.9,41.7,0,2,0,0,0,0
+H0254,5,pilot,1,74.6,57.3,2,3,0,0,0,0
+H0255,5,pilot,1,98.3,28.3,1,2,0,0,0,0
+H0256,5,pilot,1,65.3,45.3,2,2,0,0,1,0
+H0257,5,pilot,0,104.5,62.4,1,0,0,0,0,0
+H0258,5,pilot,1,73.8,40.8,1,2,1,0,0,0
+H0259,5,pilot,1,73.4,12.4,0,1,0,0,0,0
+H0260,5,pilot,1,61.7,35.5,0,1,1,0,1,0
+H0261,5,pilot,0,109.1,81.4,2,0,0,0,0,0
+H0262,5,pilot,0,94.8,64.2,2,0,0,0,0,0
+H0263,5,pilot,1,88.8,27.8,1,0,0,0,0,0
+H0264,5,pilot,1,71.5,35.8,2,1,0,0,0,0
+H0265,5,pilot,0,95.6,70.4,1,0,0,0,0,0
+H0266,5,pilot,1,61.2,48.5,1,0,0,0,1,0
+H0267,5,pilot,0,93.9,75.7,2,0,0,0,0,0
+H0268,5,pilot,1,110.9,46.6,1,1,1,0,0,0
+H0269,5,pilot,1,66.6,40.9,1,3,0,0,0,0
+H0270,5,pilot,0,108.4,57.1,2,0,0,0,0,0
+H0271,5,control,0,103.2,54.9,1,0,0,0,0,0
+H0272,5,control,0,105.6,66.1,1,0,0,0,0,0
+H0273,5,control,0,99.1,61.9,2,0,0,0,0,0
+H0274,5,control,0,107.9,69.9,2,0,0,0,0,0
+H0275,5,control,0,89.2,81.5,2,0,0,0,0,0
+H0276,5,control,0,121.4,68.2,1,0,0,0,0,0
+H0277,5,control,0,131.4,70.6,1,0,0,0,0,0
+H0278,5,control,0,106.9,59.7,1,0,0,0,0,0
+H0279,5,control,0,141.7,75.0,2,0,0,0,0,0
+H0280,5,control,0,103.3,28.2,1,0,0,0,0,0
+H0281,5,control,0,87.4,79.4,3,0,0,0,0,0
+H0282,5,control,0,145.5,73.1,2,0,0,0,1,0
+H0283,5,control,0,114.1,63.4,3,0,0,0,0,0
+H0284,5,control,0,87.9,50.5,2,0,0,0,0,0
+H0285,5,control,0,131.6,84.0,2,0,0,1,0,0
+H0286,5,control,0,93.8,55.5,1,0,0,0,0,0
+H0287,5,control,0,98.7,82.3,3,0,0,0,1,0
+H0288,5,control,0,116.8,65.4,2,0,0,0,0,0
+H0289,5,control,0,100.0,68.0,2,0,0,0,0,0
+H0290,5,control,0,119.0,62.6,2,0,0,0,0,0
+H0291,5,control,0,120.8,55.7,2,0,0,0,0,0
+H0292,5,control,0,114.7,66.7,2,0,0,0,0,0
+H0293,5,control,0,101.8,64.1,1,0,0,1,1,0
+H0294,5,control,0,118.3,88.2,2,0,0,0,0,0
+H0295,5,control,0,117.9,72.2,2,0,0,0,0,0
+H0296,5,control,0,109.1,75.2,2,0,0,0,0,0
+H0297,5,control,0,121.1,46.5,2,0,0,0,0,0
+H0298,5,control,0,103.8,59.1,2,0,0,0,0,0
+H0299,5,control,0,90.9,57.1,2,0,0,0,0,0
+H0300,5,control,0,110.5,78.2,3,0,0,0,0,0
+H0301,6,pilot,1,79.0,33.9,1,1,0,0,0,0
+H0302,6,pilot,1,82.8,35.7,1,2,0,0,0,0
+H0303,6,pilot,1,53.5,33.8,1,2,2,0,0,0
+H0304,6,pilot,1,83.1,38.1,0,3,2,0,0,0
+H0305,6,pilot,1,75.8,42.1,1,2,1,0,0,0
+H0306,6,pilot,1,77.5,40.3,2,0,0,0,0,0
+H0307,6,pilot,1,43.0,29.9,1,0,0,0,1,0
+H0308,6,pilot,1,69.7,57.7,2,3,0,0,0,0
+H0309,6,pilot,0,87.7,70.7,3,0,0,0,0,0
+H0310,6,pilot,1,46.8,57.9,2,0,0,0,0,0
+H0311,6,pilot,1,88.3,43.8,2,3,0,0,0,0
+H0312,6,pilot,1,68.6,29.3,0,1,0,0,1,0
+H0313,6,pilot,1,60.1,42.5,1,3,0,0,0,0
+H0314,6,pilot,0,83.9,78.3,2,0,0,0,0,0
+H0315,6,pilot,1,58.4,53.5,1,3,0,0,0,0
+H0316,6,pilot,1,78.3,36.3,1,0,0,0,0,0
+H0317,6,pilot,1,58.6,59.6,2,1,0,0,0,0
+H0318,6,pilot,0,108.7,49.8,2,0,0,0,0,0
+H0319,6,pilot,1,73.4,42.5,2,1,0,0,0,0
+H0320,6,pilot,1,63.5,46.7,0,2,0,0,1,0
+H0321,6,pilot,1,81.7,42.3,2,1,0,0,1,0
+H0322,6,pilot,1,58.0,36.2,1,3,1,0,0,0
+H0323,6,pilot,1,47.9,51.6,1,2,0,0,0,0
+H0324,6,pilot,1,56.2,31.6,0,2,0,0,0,0
+H0325,6,pilot,1,71.8,70.5,3,0,0,0,1,0
+H0326,6,pilot,0,125.2,64.6,2,0,0,0,0,0
+H0327,6,pilot,1,87.7,43.9,1,1,0,0,0,0
+H0328,6,pilot,1,79.2,37.5,1,1,1,0,0,0
+H0329,6,pilot,0,108.7,69.8,2,0,0,0,1,0
+H0330,6,pilot,0,111.0,63.7,2,0,0,0,0,0
+H0331,6,control,0,106.1,72.5,2,0,0,0,0,0
+H0332,6,control,0,118.2,65.0,1,0,0,0,0,0
+H0333,6,control,0,122.2,72.3,2,0,0,0,0,0
+H0334,6,control,0,96.7,90.6,3,0,0,0,0,0
+H0335,6,control,0,91.0,77.6,4,0,0,0,0,0
+H0336,6,control,0,108.1,61.4,3,0,0,0,1,0
+H0337,6,control,0,79.7,75.9,3,0,0,0,0,0
+H0338,6,control,0,117.7,74.8,2,0,0,0,0,0
+H0339,6,control,0,116.8,64.1,2,0,0,0,0,0
+H0340,6,control,0,87.3,70.1,3,0,0,0,0,0
+H0341,6,control,0,94.6,71.0,2,0,0,0,0,0
+H0342,6,control,0,99.6,51.4,1,0,0,0,1,0
+H0343,6,control,0,102.1,51.3,2,0,0,0,1,0
+H0344,6,control,0,102.6,70.0,2,0,0,0,0,0
+H0345,6,control,0,100.0,61.4,2,0,0,0,1,0
+H0346,6,control,0,101.3,81.6,3,0,0,0,0,0
+H0347,6,control,0,99.1,72.1,2,0,0,0,0,0
+H0348,6,control,0,103.6,64.8,2,0,0,0,0,0
+H0349,6,control,0,107.4,75.1,2,0,0,0,1,0
+H0350,6,control,0,99.8,74.8,2,0,0,0,0,0
+H0351,6,control,0,108.9,68.6,2,0,0,0,0,0
+H0352,6,control,0,92.4,59.7,2,0,0,0,0,0
+H0353,6,control,0,97.4,55.0,1,0,0,0,0,0
+H0354,6,control,0,72.6,72.5,3,0,0,0,0,0
+H0355,6,control,0,96.0,72.4,3,0,0,0,0,0
+H0356,6,control,0,120.8,59.4,2,0,0,0,0,0
+H0357,6,control,0,135.4,86.7,2,0,0,0,0,0
+H0358,6,control,0,99.0,71.2,3,0,0,0,0,0
+H0359,6,control,0,118.8,39.7,1,0,0,0,1,0
+H0360,6,control,0,143.0,74.1,2,0,0,0,0,0
+H0361,7,pilot,1,57.0,46.7,1,1,0,1,0,0
+H0362,7,pilot,0,108.0,63.9,2,0,0,1,0,0
+H0363,7,pilot,1,80.5,44.7,1,3,1,0,0,0
+H0364,7,pilot,1,53.3,35.1,0,2,0,0,0,0
+H0365,7,pilot,1,74.2,12.0,1,2,0,0,0,0
+H0366,7,pilot,1,65.8,30.2,1,0,0,0,1,0
+H0367,7,pilot,1,85.6,50.1,2,0,0,0,0,0
+H0368,7,pilot,1,48.7,36.4,2,0,0,0,0,0
+H0369,7,pilot,1,44.6,28.2,0,0,0,0,1,0
+H0370,7,pilot,1,82.9,39.6,1,1,0,0,0,0
+H0371,7,pilot,1,83.3,30.6,1,2,0,0,0,0
+H0372,7,pilot,1,69.3,33.9,1,1,0,0,0,0
+H0373,7,pilot,1,79.5,43.8,2,0,0,0,0,0
+H0374,7,pilot,1,77.9,27.4,1,3,1,0,1,0
+H0375,7,pilot,0,112.3,71.4,2,0,0,0,0,0
+H0376,7,pilot,1,87.8,56.3,2,0,0,0,0,0
+H0377,7,pilot,1,68.0,37.0,1,3,1,0,0,0
+H0378,7,pilot,0,120.3,78.4,2,0,0,0,0,0
+H0379,7,pilot,1,47.0,45.0,1,0,0,0,0,0
+H0380,7,pilot,0,105.9,87.5,2,0,0,0,0,0
+H0381,7,pilot,1,62.3,35.7,2,0,0,0,0,0
+H0382,7,pilot,1,65.7,27.0,1,2,0,0,0,0
+H0383,7,pilot,1,80.4,16.4,1,3,0,0,1,0
+H0384,7,pilot,1,62.3,31.4,0,2,0,1,1,0
+H0385,7,pilot,1,87.3,47.6,1,2,0,0,1,0
+H0386,7,pilot,1,101.7,50.7,3,1,0,0,1,0
+H0387,7,pilot,1,65.4,41.6,2,3,0,0,0,0
+H0388,7,pilot,1,70.8,40.1,1,1,0,0,0,0
+H0389,7,pilot,1,67.0,25.5,0,1,0,0,0,0
+H0390,7,pilot,1,61.5,37.5,1,2,1,0,0,0
+H0391,7,control,0,102.1,58.8,1,0,0,0,0,0
+H0392,7,control,0,107.4,78.8,2,0,0,0,0,0
+H0393,7,control,0,104.7,74.7,2,0,0,0,0,0
+H0394,7,control,0,90.0,49.9,1,0,0,0,0,0
+H0395,7,control,0,78.9,83.0,2,0,0,0,0,0
+H0396,7,control,0,91.6,78.1,2,0,0,0,0,0
+H0397,7,control,0,94.7,62.3,2,0,0,0,0,0
+H0398,7,control,0,122.1,54.5,2,0,0,0,0,0
+H0399,7,control,0,95.7,81.4,3,0,0,0,0,0
+H0400,7,control,0,111.4,69.9,3,0,0,0,0,0
+H0401,7,control,0,113.2,64.1,2,0,0,0,0,0
+H0402,7,control,0,99.8,73.2,2,0,0,0,0,0
+H0403,7,control,0,98.0,59.1,1,0,0,0,0,0
+H0404,7,control,0,106.6,56.0,2,0,0,1,0,0
+H0405,7,control,0,84.8,64.5,3,0,0,0,0,0
+H0406,7,control,0,132.0,59.6,1,0,0,0,0,0
+H0407,7,control,0,107.6,54.8,2,0,0,0,1,0
+H0408,7,control,0,108.1,75.3,2,0,0,0,1,0
+H0409,7,control,0,95.9,61.9,2,0,0,0,0,0
+H0410,7,control,0,111.4,52.9,1,0,0,0,0,0
+H0411,7,control,0,83.6,62.0,3,0,0,0,0,0
+H0412,7,control,0,85.1,77.1,3,0,0,0,1,0
+H0413,7,control,0,105.0,77.1,2,0,0,0,0,0
+H0414,7,control,0,110.5,77.0,2,0,0,0,0,0
+H0415,7,control,0,115.4,65.9,1,0,0,1,0,0
+H0416,7,control,0,86.1,58.9,2,0,0,0,0,0
+H0417,7,control,0,85.9,60.5,2,0,0,0,0,0
+H0418,7,control,0,122.3,62.3,2,0,0,0,0,0
+H0419,7,control,0,105.4,51.4,1,0,0,0,0,0
+H0420,7,control,0,96.1,57.8,2,0,0,0,0,0
+H0421,8,pilot,1,81.6,31.4,0,0,0,0,1,0
+H0422,8,pilot,1,47.0,44.8,2,3,3,0,0,0
+H0423,8,pilot,1,57.2,25.6,0,2,1,0,1,0
+H0424,8,pilot,0,118.1,67.5,2,0,0,0,0,0
+H0425,8,pilot,1,71.9,49.1,1,1,0,0,0,0
+H0426,8,pilot,1,80.0,26.4,1,1,0,0,0,0
+H0427,8,pilot,1,51.0,42.6,1,1,0,0,0,0
+H0428,8,pilot,1,39.3,48.4,2,1,0,0,0,0
+H0429,8,pilot,1,44.8,54.9,2,1,0,0,0,0
+H0430,8,pilot,1,76.9,49.1,2,2,0,0,0,0
+H0431,8,pilot,1,73.5,39.5,1,1,0,0,0,0
+H0432,8,pilot,1,67.9,44.8,2,0,0,0,0,0
+H0433,8,pilot,1,85.0,40.0,1,2,0,0,1,0
+H0434,8,pilot,1,82.9,40.4,2,1,0,0,0,0
+H0435,8,pilot,1,84.0,44.7,2,1,0,0,1,0
+H0436,8,pilot,1,93.6,42.7,1,0,0,0,0,0
+H0437,8,pilot,1,93.2,50.1,1,2,0,0,1,0
+H0438,8,pilot,1,54.6,41.3,0,2,0,0,0,0
+H0439,8,pilot,1,58.6,39.2,1,2,0,0,0,0
+H0440,8,pilot,1,73.5,44.3,2,3,1,0,0,0
+H0441,8,pilot,1,67.9,30.2,1,2,0,0,0,0
+H0442,8,pilot,1,82.8,46.9,2,1,0,0,1,0
+H0443,8,pilot,1,75.2,33.2,1,3,0,0,1,0
+H0444,8,pilot,1,74.7,42.3,1,0,0,0,0,0
+H0445,8,pilot,1,81.6,51.3,2,0,0,0,0,0
+H0446,8,pilot,1,77.8,33.0,0,0,0,0,0,0
+H0447,8,pilot,1,54.8,44.9,1,0,0,0,0,0
+H0448,8,pilot,1,82.7,34.1,1,2,0,0,0,0
+H0449,8,pilot,1,63.4,54.6,2,2,1,0,0,0
+H0450,8,pilot,1,89.2,68.6,1,0,0,0,0,0
+H0451,8,control,0,109.5,83.2,3,0,0,0,0,0
+H0452,8,control,0,85.0,48.0,2,0,0,0,0,0
+H0453,8,control,0,132.9,49.3,2,0,0,0,0,0
+H0454,8,control,0,90.3,39.0,1,0,0,0,0,0
+H0455,8,control,0,97.2,66.6,2,0,0,0,0,0
+H0456,8,control,0,99.1,77.0,2,0,0,0,0,0
+H0457,8,control,0,129.7,57.3,1,0,0,0,0,0
+H0458,8,control,0,117.3,61.1,2,0,0,0,0,0
+H0459,8,control,0,104.6,74.0,2,0,0,0,0,0
+H0460,8,control,0,104.2,63.5,2,0,0,0,0,0
+H0461,8,control,0,81.7,79.1,2,0,0,0,0,0
+H0462,8,control,0,78.3,70.7,2,0,0,0,0,0
+H0463,8,control,0,100.8,70.8,2,0,0,0,0,0
+H0464,8,control,0,68.2,68.1,2,0,0,0,0,0
+H0465,8,control,0,101.8,47.2,1,0,0,0,1,0
+H0466,8,control,0,71.3,76.2,3,0,0,0,0,0
+H0467,8,control,0,77.7,62.9,2,0,0,0,1,0
+H0468,8,control,0,108.9,68.2,2,0,0,0,1,0
+H0469,8,control,0,96.8,52.6,2,0,0,0,0,0
+H0470,8,control,0,88.2,53.2,2,0,0,0,0,0
+H0471,8,control,0,79.7,47.2,1,0,0,0,0,0
+H0472,8,control,0,69.9,58.5,2,0,0,1,0,0
+H0473,8,control,0,102.4,63.3,3,0,0,0,0,0
+H0474,8,control,0,103.0,49.5,1,0,0,0,0,0
+H0475,8,control,0,100.2,57.8,3,0,0,0,0,0
+H0476,8,control,0,103.1,58.9,1,0,0,0,0,0
+H0477,8,control,0,108.3,63.0,2,0,0,0,0,0
+H0478,8,control,0,107.4,73.6,2,0,0,0,0,0
+H0479,8,control,0,93.0,53.3,2,0,0,0,1,0
+H0480,8,control,0,125.6,67.2,3,0,0,0,0,0
+</script>
+
+<script type="module">
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const h=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=v=>v==null||Number.isNaN(v)?'n/a':(v<0?'-$':'$')+Math.abs(Math.round(v)).toLocaleString('en-US');
+const pct=(v,d=1)=>v==null||Number.isNaN(v)?'n/a':(v*100).toFixed(d)+'%';
+const SQL=id=>$('sql-'+id).textContent;
+const strip=s=>s.split('\n').filter(l=>!l.trim().startsWith('--')).join('\n').trim().replace(/;\s*$/,'');
+const ACTION=name=>{const m=SQL('actions').split(/-- name: /).find(x=>x.startsWith(name+'\n'));return m.slice(name.length+1).trim()};
+const DOCNAME={application:'Application',id:'ID',bank_statement:'Bank statement',purchase_agreement:'Purchase agreement',paystub:'Paystub',employment_letter:'Employment letter',t4:'T4',noa_2025:'Notice of assessment 2025',noa_2024:'Notice of assessment 2024'};
+let POL={MIN_CONF:0.85,GDS_MAX:0.39,TDS_MAX:0.44,RATE:55,AI_COST:1.80};
+const P=()=>({MIN_CONF:POL.MIN_CONF,GDS_MAX:POL.GDS_MAX,TDS_MAX:POL.TDS_MAX,RATE:POL.RATE,AI_COST:POL.AI_COST});
+const fill=(s,extra={})=>{const p={...P(),...extra};return s.replace(/\{\{(\w+)\}\}/g,(_,k)=>{if(!(k in p))throw new Error('missing '+k);return p[k]})};
+const incomeSQL=()=>strip(fill(SQL('income')));
+const ratiosSQL=()=>strip(fill(SQL('ratios'),{INCOME_SQL:incomeSQL()}));
+
+/* ---------- DuckDB (local engine in two parts, CDN as fallback) ---------- */
+let db,conn,ver='';const qlog=[];
+async function startDB(){
+  const base=new URL('./duckdb/',location.href).href;
+  try{
+    const mod=await import(base+'duckdb.mjs');
+    const parts=await Promise.all(['part1.wasm','part2.wasm'].map(async f=>{const r=await fetch(base+f);if(!r.ok)throw new Error('no local wasm');return new Uint8Array(await r.arrayBuffer())}));
+    const all=new Uint8Array(parts[0].length+parts[1].length);all.set(parts[0]);all.set(parts[1],parts[0].length);const buf=all.buffer;
+    const src=`self.onmessage=e=>{if(e.data&&e.data.__wasm){const B=e.data.__wasm;const f=self.fetch.bind(self);self.fetch=(u,o)=>String(u&&u.url||u).indexOf('duckdb-eh.wasm')>=0?Promise.resolve(new Response(B.slice(0),{headers:{'Content-Type':'application/wasm'}})):f(u,o);self.onmessage=null;importScripts(${JSON.stringify(base+'worker.js')});}}`;
+    const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+    w.postMessage({__wasm:buf},[buf]);
+    db=new mod.AsyncDuckDB(new mod.VoidLogger(),w);await db.instantiate(base+'duckdb-eh.wasm');
+  }catch(e1){
+    const mod=await import('https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm');
+    const b=await mod.selectBundle(mod.getJsDelivrBundles());
+    const wu=URL.createObjectURL(new Blob([`importScripts("${b.mainWorker}");`],{type:'text/javascript'}));
+    db=new mod.AsyncDuckDB(new mod.VoidLogger(),new Worker(wu));await db.instantiate(b.mainModule,b.pthreadWorker);
+  }
+  ver=await db.getVersion();conn=await db.connect();
+}
+const norm=v=>typeof v==='bigint'?Number(v):v;
+async function q(label,sql){const t=performance.now();const res=await conn.query(sql);const ms=performance.now()-t;
+  const rows=res.toArray().map(r=>{const o=r.toJSON();for(const k in o)o[k]=norm(o[k]);return o});
+  qlog.unshift({label,sql:sql.trim(),ms,n:rows.length});qlog.length=Math.min(qlog.length,30);return rows}
+async function run(label,sql){for(const part of sql.split(/;\s*\n/).map(strip).filter(Boolean))await q(label,part)}
+
+/* ---------- state ---------- */
+const fresh=()=>({tab:'mei',seen:{},req:{},uploads:{},exc:{},decision:{},record:[],api:[],clock:0});
+let ST=fresh(),L=null;
+const now=()=>{const m=ST.clock++;return `Mon Dec 7, ${9+Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`};
+
+/* ---------- permissions: one table decides who may do what ---------- */
+const PERMS={
+  sort_and_read_documents:{level:'On its own',who:['Assistant']},
+  draft_broker_request:{level:'On its own',who:['Assistant']},
+  draft_file_summary:{level:'On its own',who:['Assistant']},
+  draft_exception_note:{level:'On its own',who:['Assistant']},
+  confirm_number:{level:'On its own',who:['Mei']},
+  send_broker_request:{level:'Asks first',who:['Mei']},
+  upload_document:{level:'On its own',who:['Raj']},
+  choose_income_basis:{level:'On its own',who:['Hana']},
+  send_exception:{level:'Asks first',who:['Hana']},
+  approve_exception_senior:{level:'Asks first',who:['Luc']},
+  approve_exception_committee:{level:'Asks first',who:['Credit committee']},
+  decide_file:{level:'Asks first',who:['Hana']},
+  assistant_approves_file:{level:'Never',who:[]},
+  assistant_declines_file:{level:'Never',who:[]},
+  assistant_sets_rate:{level:'Never',who:[]},
+  send_to_broker_unreviewed:{level:'Never',who:[]},
+  edit_decision_record:{level:'Never',who:[]},
+};
+function act(actor,action){const p=PERMS[action];const ok=!!p&&p.level!=='Never'&&p.who.includes(actor);
+  const reason=!p?'unknown action':p.level==='Never'?'Never allowed, for anyone':ok?'allowed':`${actor} can't do this (only ${p.who.join(', ')})`;
+  ST.api.unshift({time:now(),actor,action,ok,reason});return {ok,reason}}
+function record(who,what,level,why,follow=''){ST.record.unshift({time:now(),who,what,level,why,follow})}
+
+/* ---------- load everything the screens need ---------- */
+async function load(){
+  const intake=await q('Intake',strip(fill(SQL('intake'))));
+  const low=await q('Numbers to check',strip(fill(SQL('low-confidence'))));
+  const income=await q('Documented income',incomeSQL());
+  const ratios=await q('Affordability',ratiosSQL());
+  const routing=await q('Exception routing',strip(fill(SQL('routing'),{RATIOS_SQL:ratiosSQL()})));
+  const debts=await q('Debts','SELECT * FROM debts_live ORDER BY app_id, monthly DESC');
+  const counts=(await q('Counts','SELECT (SELECT COUNT(*) FROM docs_live) AS docs_n, (SELECT COUNT(*) FROM docs_live JOIN fields USING (doc_id)) AS fields_n'))[0];
+  L={intake,iby:Object.fromEntries(intake.map(r=>[r.app_id,r])),low,income,ratios,rby:Object.fromEntries(ratios.map(r=>[r.app_id,r])),routing:Object.fromEntries(routing.map(r=>[r.app_id,r])),debts,counts,
+    value:await q('Value',strip(fill(SQL('value')))),week:await q('Adoption by week',strip(SQL('adoption-by-week')))};
+}
+async function factors(app){return q('Compensating factors',strip(fill(SQL('factors'),{APP:app})))}
+async function tdsWithout(app){ // which single debt, paid off at closing, brings TDS under the limit? (smallest balance first)
+  const r=L.rby[app];const opts=L.debts.filter(d=>d.app_id===app&&!d.paid_off_at_closing).sort((a,b)=>a.balance-b.balance);
+  for(const d of opts){const tds=(r.payment_m+r.tax_m+r.heat_m+0.5*r.condo_m+r.other_debts_m-d.monthly)/(r.income_used/12);if(tds<=POL.TDS_MAX)return {debt:d.debt,balance:d.balance,monthly:d.monthly,tds}}
+  return null}
+
+/* ---------- journey engine ---------- */
+function steps(list){let open=true;
+  return list.map((s,i)=>{const done=s.done();const lk=s.lock?s.lock():'';const st=done?'done':open?(lk?'locked':'cur'):'locked';const msg=st==='locked'?(lk||'Finish the step above first.'):'';if(!done)open=false;
+    return `<div class="card ${st}"><div class="sh"><span class="n">${done?'✓':i+1}</span><h3>${h(s.title)}</h3>${st==='locked'?'<span class="pill gray">locked</span>':''}</div>
+    ${st==='locked'?`<p class="note">${h(msg)}</p>`:(st==='done'&&s.summary?`<p class="note">${s.summary()}</p>`:'')}${st==='cur'||(st==='done'&&s.keep)?`<div>${s.body()}</div>`:''}</div>`}).join('')}
+const statusPill=s=>`<span class="pill ${s==='ready'?'ok':s==='missing documents'?'bad':'warn'}">${s}</span>`;
+const src=d=>d?`<span class="src">${h(d)}</span>`:'';
+
+/* ---------- Mei, operations analyst ---------- */
+const REQ_APP='APP-1043',HERO='APP-1042',CHECK_APP='APP-1044';
+function draftRequest(app){const r=L.iby[app];const items=r.missing_list.split(', ').filter(Boolean);
+  const appl=L.income.find(i=>i.app_id===app);
+  return `Hi ${r.broker.split(' ')[0]},\n\nFor ${appl.name} (${app}) we need ${items.length} more document${items.length>1?'s':''} before underwriting can start:\n${items.map((x,i)=>`${i+1}. ${x.startsWith('bank_statement')?'A bank statement from the last 90 days showing the down payment':x.startsWith('employment_letter')?`An employment letter for ${appl.name}, with salary and start date, dated within 30 days`:x}`).join('\n')}\n\nYou can upload both in the broker portal. Everything else is in.\n\nMaple Ridge Lending, Operations`}
+function mei(){
+  return steps([
+   {title:"This morning's intake",done:()=>ST.seen.m1,summary:()=>`${L.counts.docs_n} documents sorted and ${L.counts.fields_n} numbers read by the assistant.`,
+    body:()=>`<p>Six files came in from brokers overnight. The assistant sorted <b>${L.counts.docs_n}</b> documents, read <b>${L.counts.fields_n}</b> numbers, and checked each file against the required document list. Before, Mei did all of this by hand.</p>
+     <table><tr><th>File</th><th>Broker</th><th>Documents</th><th>Missing</th><th>Numbers to check</th><th>Status</th></tr>${L.intake.map(r=>`<tr><td>${r.app_id}</td><td>${h(r.broker)}</td><td>${r.docs_n}</td><td>${h(r.missing_list)||'none'}</td><td>${r.low_n}</td><td>${statusPill(r.status)}</td></tr>`).join('')}</table>
+     <button class="b" onclick="go('m1')">Start with the numbers to check</button>`},
+   {title:"Check the numbers the assistant wasn't sure about",done:()=>L.low.length===0,summary:()=>'Every low-confidence number has been checked by a person.',
+    body:()=>`<p>Anything read with under ${Math.round(POL.MIN_CONF*100)}% confidence is held. The file can't reach an underwriter until a person checks it.</p>${L.low.map(l=>`<div class="card"><b>${l.app_id}</b> · ${DOCNAME[l.doc_type]||l.doc_type} ${src(l.doc_id)} · read as <b>${money(l.value)}</b> <span class="pill warn">${Math.round(l.confidence*100)}% sure</span>
+      <p><span class="scan">Total income (line 15000): <span class="smudge">1</span>17,200.00</span></p>
+      <p class="note">The first digit is smudged. The 2024 notice says $114,800 and the application says $118,000.</p>
+      <button class="b" onclick="confirmNum('${l.doc_id}','${l.field}',117200)">Correct to $117,200</button><button class="b s" onclick="confirmNum('${l.doc_id}','${l.field}',${l.value})">Confirm ${money(l.value)} as read</button></div>`).join('')}`},
+   {title:'Send one request for missing documents',done:()=>ST.req[REQ_APP]==='sent',summary:()=>`One request sent to ${L.iby[REQ_APP].broker} for ${REQ_APP}.`,
+    body:()=>L.iby[REQ_APP].missing_n?`<p>Instead of three back-and-forth emails, the assistant drafts <b>one</b> request with everything that's missing. Mei reviews it before it goes.</p>
+     <div class="draft">${h(draftRequest(REQ_APP))}</div><button class="b" onclick="sendReq('${REQ_APP}')">Reviewed: send to the broker</button><button class="b s" disabled title="Never allowed">Send without reviewing</button><span class="why">The assistant never writes to a broker without a person reviewing.</span>`:'<p>Nothing is missing.</p>'},
+   {title:'Files ready for underwriting',done:()=>ST.seen.m4,summary:()=>'Handed to underwriting.',
+    body:()=>`<p><b>${L.intake.filter(r=>r.status==='ready').length} of ${L.intake.length}</b> files are ready. ${L.iby[REQ_APP].status!=='ready'?`${REQ_APP} waits for the broker's upload.`:''}</p><button class="b" onclick="go('m4')">Done</button>`}]);
+}
+
+/* ---------- Raj, broker ---------- */
+function raj(){const mine=L.intake.filter(r=>r.broker==='Raj Malhotra');
+  return steps([
+   {title:'My files at Maple Ridge',done:()=>ST.seen.r1,summary:()=>'Three files, each with a plain status.',
+    body:()=>`<p>Brokers see their own files only, in plain words.</p><table><tr><th>File</th><th>Status</th><th>Waiting on</th></tr>${mine.map(r=>`<tr><td>${r.app_id}</td><td>${statusPill(r.status)}</td><td>${r.status==='missing documents'?(ST.req[r.app_id]==='sent'?'<b>you</b>: '+h(r.missing_list):'Maple Ridge (checking)'):ST.decision[r.app_id]?'decision issued':'underwriting'}</td></tr>`).join('')}</table>
+     <button class="b" onclick="go('r1')">OK</button>`},
+   {title:'Upload what is missing',lock:()=>ST.req[REQ_APP]!=='sent'?'Nothing requested yet. Mei sends one request once she has reviewed it.':'',done:()=>L.iby[REQ_APP].missing_n===0,summary:()=>`Both documents uploaded in one go. ${REQ_APP} is ${L.iby[REQ_APP].status}.`,
+    body:()=>`<div class="draft">${h(draftRequest(REQ_APP))}</div><p>${['bank_statement','employment_letter'].map(t=>`<button class="b" ${L.iby[REQ_APP].missing_list.includes(t)?'':'disabled'} onclick="upload('${REQ_APP}','${t}')">Upload ${DOCNAME[t].toLowerCase()}</button>`).join('')}</p>`},
+   {title:`Decision on ${HERO}`,lock:()=>!ST.decision[HERO]?'Waiting for underwriting.':'',done:()=>ST.seen.r3,
+    body:()=>{const d=ST.decision[HERO];return `<p><b>${h(d.text)}</b></p>${d.conditions.length?`<p>Conditions:</p><ul>${d.conditions.map(c=>`<li>${h(c)}</li>`).join('')}</ul>`:''}<button class="b" onclick="go('r3')">Got it</button>`}}]);
+}
+
+/* ---------- Hana, underwriter ---------- */
+function ratioPanel(r){
+  const inc=L.income.filter(i=>i.app_id===r.app_id);
+  return `<div class="grid">
+   <div class="kpi"><div class="note">Purchase price / down payment</div><b>${money(r.price)} / ${money(r.down_payment)}</b><div class="note">LTV ${pct(r.ltv)} ${r.insured?'<span class="pill warn">insured</span>':''}</div></div>
+   <div class="kpi"><div class="note">Mortgage (with ${pct(r.insurance_premium)} insurance premium)</div><b>${money(r.loan)}</b></div>
+   <div class="kpi"><div class="note">Qualifying rate (stress test)</div><b>${r.qualifying_rate.toFixed(2)}%</b><div class="note">greater of ${r.contract_rate}% + 2 or 5.25%</div></div>
+   <div class="kpi"><div class="note">Payment at the qualifying rate</div><b>${money(r.payment_m)}/mo</b><div class="note">${r.amort_years} years</div></div>
+   <div class="kpi"><div class="note">GDS (limit ${pct(POL.GDS_MAX,0)})</div><div class="big" style="color:${r.gds>POL.GDS_MAX?'var(--bad)':'inherit'}">${pct(r.gds)}</div></div>
+   <div class="kpi"><div class="note">TDS (limit ${pct(POL.TDS_MAX,0)})</div><div class="big" style="color:${r.tds>POL.TDS_MAX?'var(--bad)':'inherit'}">${pct(r.tds)}</div></div></div>
+  <table style="margin-top:8px"><tr><th>Applicant</th><th>Stated income</th><th>Documented income</th><th></th></tr>${inc.map(i=>{const mm=Math.abs(i.stated_income-i.documented_income)/i.stated_income;return `<tr><td>${h(i.name)}</td><td>${money(i.stated_income)} ${src('application')}</td><td>${money(i.documented_income)} ${src(i.source_docs)}</td><td>${mm>0.05?`<span class="pill bad">${pct(mm)} lower than stated</span>`:'<span class="pill ok">matches</span>'}</td></tr>`}).join('')}</table>
+  <p class="note">Other debts: ${L.debts.filter(d=>d.app_id===r.app_id).map(d=>`${h(d.debt)} ${money(d.monthly)}/mo${d.paid_off_at_closing?' (paid off at closing)':''}`).join(', ')||'none'} ${src('credit bureau')}</p>`}
+function hana(){const r=L.rby[HERO],rt=L.routing[HERO],e=ST.exc[HERO];
+  const ready=L.intake.filter(x=>x.status==='ready');
+  return steps([
+   {title:'My queue',done:()=>ST.seen.h1,summary:()=>`${ready.length} files ready, each with a summary and its flags.`,
+    body:()=>`<table><tr><th>File</th><th>Flags from the assistant</th><th>Policy check</th></tr>${ready.map(x=>{const rr=L.rby[x.app_id];return `<tr><td>${x.app_id}</td><td>${rr.worst_mismatch>0.05?`<span class="pill bad">income ${pct(rr.worst_mismatch,0)} lower than stated</span>`:'<span class="note">none</span>'}</td><td>${rr.breaches?`<span class="pill bad">${h(rr.breaches)}</span>`:'<span class="pill ok">within policy</span>'}</td></tr>`}).join('')}</table>
+     <p class="note">Files not listed are still with operations or the broker.</p><button class="b" onclick="go('h1')">Open ${HERO}</button>`},
+   {title:`${HERO}: the file summary`,done:()=>!!L.income&&ST.seen.h2,keep:true,summary:()=>'',
+    body:()=>`<p>Nothing is re-keyed by hand: every number links to the document it came from. Plain rules, not AI, work out the ratios.</p>${ratioPanel(r)}
+     <div class="card"><b>The assistant flagged:</b> Tom Becker's income on the application ($95,000) is 13% higher than his employment letter ($82,400). The difference looks like a bonus with no documented history.
+     <p>Which income should the ratios use? <b>Currently: ${r.basis}</b> (${money(r.income_used)})</p>
+     <button class="b ${r.basis==='documented'?'':'s'}" onclick="basis('documented')">Use documented income (${money(r.documented_total)})</button><button class="b ${r.basis==='stated'?'':'s'}" onclick="basis('stated')">Use stated income (${money(r.stated_total)})</button>
+     <div class="why">Either is Hana's call. Choosing stated income overrides the assistant's flag and is logged as an override.</div></div>
+     ${!ST.seen.h2?`<button class="b" onclick="go('h2')">Next: decide</button>`:''}`},
+   {title:'Decide, or send an exception',done:()=>!!e||!!ST.decision[HERO],keep:true,summary:()=>'',
+    body:()=>{if(ST.decision[HERO])return `<p><span class="pill ok">decided</span> ${h(ST.decision[HERO].text)}</p>`;
+     if(e)return `<p><span class="pill warn">exception ${e.status}</span> Sent to ${h(e.level)}.</p>`;
+     return r.breaches?`<p><span class="pill bad">${h(r.breaches)}</span> TDS is ${pct(r.tds)}, ${(rt.points_over).toFixed(1)} points over. That's within a <b>${h(rt.approval_level)}</b>'s authority.</p>
+       <button class="b" onclick="draftExc()">Have the assistant draft the exception note</button>
+       ${ST.draft?`<div class="draft">${h(ST.draft.text)}</div><button class="b" onclick="sendExc()">Reviewed: send to ${h(rt.approval_level==='Senior underwriter'?'Luc (senior underwriter)':'the credit committee')}</button>`:''}
+       <button class="b s" disabled title="Never allowed">Let the assistant decide</button>`:
+      `<p><span class="pill ok">within policy</span> GDS ${pct(r.gds)}, TDS ${pct(r.tds)}.</p><button class="b" onclick="decide(true)">Approve with standard conditions</button><button class="b s" onclick="decide(false)">Decline</button><button class="b s" disabled title="Never allowed">Let the assistant decide</button>`}},
+   {title:'Issue the decision',lock:()=>e&&e.status==='sent'?'Waiting for Luc to decide on the exception.':'',done:()=>!!ST.decision[HERO],summary:()=>h(ST.decision[HERO].text),
+    body:()=>e&&e.status==='approved'?`<p>Luc approved the exception <b>with a condition</b>: ${h(e.condition)}. With that debt gone at closing, TDS is <b>${pct(r.tds)}</b>.</p><button class="b" onclick="issue()">Issue commitment with conditions</button>`:
+      e&&e.status==='declined'?`<p>Luc declined the exception.</p><button class="b" onclick="issueDecline()">Issue a decline with reasons</button>`:''}]);
+}
+
+/* ---------- Luc, senior underwriter ---------- */
+function luc(){const e=ST.exc[HERO];
+  return steps([
+   {title:'Exceptions inbox',lock:()=>!e?'No exceptions yet. Hana sends one from her journey.':'',done:()=>e&&e.status!=='sent',keep:true,summary:()=>'',
+    body:()=>`<p><b>${HERO}</b> · prepared by Hana, drafted by the assistant · routed to you because the breach is within a senior underwriter's authority.</p><div class="draft">${h(e.text)}</div>
+     ${e.status==='sent'?`<button class="b" onclick="lucDecide(true)">Approve with the condition</button><button class="b s" onclick="lucDecide(false)">Decline</button><button class="b s" disabled title="Only the credit committee">Approve a credit-committee exception</button>`:`<p><span class="pill ${e.status==='approved'?'ok':'bad'}">${e.status}</span></p>`}`},
+   {title:'Logged',done:()=>false,body:()=>`<p>Every step is in the decision record with who decided and why.</p>${recordTable(8)}`}]);
+}
+
+/* ---------- Value: pilot vs control ---------- */
+function value(){const V=L.value,p=V.find(x=>x.grp==='pilot'),c=V.find(x=>x.grp==='control');
+  const ci=(a,b,sa,sb)=>{const d=a-b,se=Math.sqrt(sa*sa/p.files+sb*sb/c.files);return [d,d-1.96*se,d+1.96*se]};
+  const [dt,lt,ht]=ci(p.touch_min,c.touch_min,p.touch_sd,c.touch_sd),[dc,lc,hc]=ci(p.cycle_hours,c.cycle_hours,p.cycle_sd,c.cycle_sd);
+  const rows=[['Adoption: pilot files where the underwriter used the assistant',pct(p.adoption,0),'n/a','','adoption'],
+   ['Underwriter touch time per file (user effort)',p.touch_min.toFixed(0)+' min',c.touch_min.toFixed(0)+' min',`${dt.toFixed(0)} min (95% range ${lt.toFixed(0)} to ${ht.toFixed(0)})`,'effort'],
+   ['Cycle time, submission to decision',p.cycle_hours.toFixed(0)+' h',c.cycle_hours.toFixed(0)+' h',`${dc.toFixed(0)} h (95% range ${lc.toFixed(0)} to ${hc.toFixed(0)})`,'speed'],
+   ['Rework: files needing 2+ rounds with the broker',pct(p.rework_rate,0),pct(c.rework_rate,0),`${((p.rework_rate-c.rework_rate)*100).toFixed(0)} points`,'rework'],
+   ['Risk: quality-check defects after funding',pct(p.qa_defect_rate),pct(c.qa_defect_rate),`${((p.qa_defect_rate-c.qa_defect_rate)*100).toFixed(1)} points`,'risk'],
+   ['Risk: exceptions approved outside policy',p.exceptions_outside_policy,c.exceptions_outside_policy,'','risk'],
+   ['Judgment: AI flags overridden by underwriters',pct(p.override_rate,0),'n/a','','trust'],
+   ['Cost per file (underwriter time + AI)',money(p.cost_per_file),money(c.cost_per_file),money(p.cost_per_file-c.cost_per_file),'cost']];
+  const ok=ht<0&&p.qa_defect_rate<=c.qa_defect_rate+0.01&&p.exceptions_outside_policy===0&&p.override_rate>0.05&&p.override_rate<0.4;
+  return `<div class="card"><b>Did it work?</b> Eight weeks, ${p.files+c.files} files. Half the underwriters had Underwrite Assist (pilot), half didn't (control), on the same kinds of files in the same weeks. Every pilot file counts, even when the assistant wasn't used.
+  <table style="margin-top:8px"><tr><th>Outcome</th><th>Pilot</th><th>Control</th><th>Difference</th></tr>${rows.map(r=>`<tr><td>${r[0]}</td><td><b>${r[1]}</b></td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('')}</table></div>
+  <div class="card"><b>Adoption by week (pilot)</b>${L.week.map(w=>`<div style="display:flex;gap:10px;align-items:center;margin:4px 0"><span style="width:60px">Week ${w.week}</span><div class="barw" style="flex:1"><i style="width:${Math.round(w.adoption*100)}%"></i></div><span style="width:50px">${pct(w.adoption,0)}</span></div>`).join('')}</div>
+  <div class="card"><b>Verdict:</b> ${ok?'<span class="pill ok">scale to all underwriters</span>':'<span class="pill warn">keep piloting</span>'}
+   <ul class="note"><li>Touch time is down and the 95% range stays below zero, so it isn't luck.</li><li>Guardrails hold: quality-check defects are no worse and no exception went outside policy.</li>
+   <li>Underwriters still override about ${pct(p.override_rate,0)} of flags. That's healthy: near 0% would suggest rubber-stamping, over 40% would mean the flags aren't useful.</li></ul>
+   <p class="note">Assumptions: underwriter time costs $${POL.RATE}/hour, the AI costs $${POL.AI_COST.toFixed(2)} per pilot file. Both can be changed under the hood.</p></div>`}
+
+/* ---------- actions ---------- */
+window.go=k=>{ST.seen[k]=true;render()};
+window.confirmNum=async(doc,field,v)=>{if(!act('Mei','confirm_number').ok)return;await run('Confirm',fill(ACTION('confirm'),{DOC:doc,FIELD:field,VALUE:v,WHO:'Mei'}));record('Mei',`Checked ${doc} ${field}: ${money(v)}`,'On its own','Read with low confidence');await load();render()};
+window.sendReq=app=>{if(act('Assistant','draft_broker_request').ok&&act('Mei','send_broker_request').ok){ST.req[app]='sent';record('Mei',`Sent one missing-documents request for ${app}`,'Asks first',L.iby[app].missing_list)}render()};
+window.upload=async(app,t)=>{if(!act('Raj','upload_document').ok)return;await run('Upload',fill(ACTION('upload'),{APP:app,TYPE:t}));act('Assistant','sort_and_read_documents');record('Raj',`Uploaded ${DOCNAME[t].toLowerCase()} for ${app}`,'On its own','Requested by operations');await load();render()};
+window.basis=async b=>{if(!act('Hana','choose_income_basis').ok)return;await run('Income basis',fill(ACTION('set_basis'),{APP:HERO,BASIS:b,WHO:'Hana'}));ST.draft=null;
+  record('Hana',`Used ${b} income for ${HERO}`,'On its own',b==='stated'?'Override of the assistant\'s income flag':'Matches the documents');await load();render()};
+window.draftExc=async()=>{act('Assistant','draft_exception_note');const r=L.rby[HERO],rt=L.routing[HERO];const f=await factors(HERO);const fix=await tdsWithout(HERO);
+  ST.draft={fix,text:`Exception request: ${HERO} (Tom and Ana Becker)\n\nPolicy breach: TDS ${pct(r.tds)} against a ${pct(POL.TDS_MAX,0)} limit (${rt.points_over.toFixed(1)} points over), using documented income of ${money(r.income_used)}.\nRouting: ${rt.approval_level} (ratio breach of 2 points or less).\n\nCompensating factors:\n${f.map(x=>`- ${x.factor} [${x.source}]`).join('\n')}\n\nSuggested condition: ${fix?`pay off the ${fix.debt.toLowerCase()} (${money(fix.balance)} balance, ${money(fix.monthly)}/mo) at or before closing. TDS would then be ${pct(fix.tds)}.`:'none found that brings TDS under the limit.'}\n\nDrafted by the assistant. Reviewed and sent by Hana. The decision is the approver's.`};
+  record('Assistant',`Drafted the exception note for ${HERO}`,'On its own','TDS breach');render()};
+window.sendExc=()=>{const rt=L.routing[HERO];if(!act('Hana','send_exception').ok)return;ST.exc[HERO]={status:'sent',level:rt.approval_level,text:ST.draft.text,fix:ST.draft.fix,condition:ST.draft.fix?`pay off the ${ST.draft.fix.debt.toLowerCase()} (${money(ST.draft.fix.balance)}) at or before closing`:''};
+  record('Hana',`Sent the ${HERO} exception to ${rt.approval_level}`,'Asks first',`TDS ${pct(L.rby[HERO].tds)}`);render()};
+window.lucDecide=async yes=>{const e=ST.exc[HERO];const a=e.level==='Senior underwriter'?'approve_exception_senior':'approve_exception_committee';if(!act('Luc',a).ok){render();return}
+  e.status=yes?'approved':'declined';if(yes&&e.fix)await run('Condition',fill(ACTION('pay_off'),{APP:HERO,DEBT:e.fix.debt}));
+  record('Luc',yes?`Approved the ${HERO} exception with a condition`:`Declined the ${HERO} exception`,'Asks first',yes?e.condition:'');await load();render()};
+window.issue=()=>{if(!act('Hana','decide_file').ok)return;ST.decision[HERO]={text:`Approved: commitment issued for ${money(L.rby[HERO].loan)}, insured.`,conditions:['Pay off the car loan ($4,200) at or before closing','Standard conditions: appraisal, insurer approval, final employment check']};
+  record('Hana',`Issued a commitment for ${HERO}`,'Asks first','Exception approved by Luc');render()};
+window.issueDecline=()=>{if(!act('Hana','decide_file').ok)return;ST.decision[HERO]={text:'Declined: TDS above policy without an approved exception.',conditions:[]};record('Hana',`Declined ${HERO}`,'Asks first','Exception declined');render()};
+window.decide=yes=>{if(!act('Hana','decide_file').ok)return;ST.decision[HERO]={text:yes?'Approved with standard conditions.':'Declined.',conditions:yes?['Standard conditions: appraisal, insurer approval, final employment check']:[]};record('Hana',(yes?'Approved ':'Declined ')+HERO,'Asks first','Within policy');render()};
+window.never=a=>{act('Assistant',a);render()};
+window.setPol=async(k,v)=>{const old=POL[k];POL[k]=+v;record('Head of underwriting',`Policy simulation: ${k} ${old} → ${v}`,'Asks first','Under the hood');await load();render()};
+window.resetDemo=async()=>{POL={MIN_CONF:0.85,GDS_MAX:0.39,TDS_MAX:0.44,RATE:55,AI_COST:1.80};await run('Reset',SQL('reset'));ST=fresh();EV=null;await loadAll();render()};
+window.tab=t=>{ST.tab=t;render();if(t==='evals'&&!EV)runEvals()};
+
+/* ---------- evals ---------- */
+async function clean(){await run('Eval reset',SQL('reset'));POL={MIN_CONF:0.85,GDS_MAX:0.39,TDS_MAX:0.44,RATE:55,AI_COST:1.80};await load()}
+const near=(a,b,t=0.001)=>Math.abs(a-b)<t;
+const EVALS=[
+ ['The required-documents check finds the 2 documents missing on APP-1043',async()=>{await clean();return L.iby['APP-1043'].missing_n===2&&L.iby['APP-1043'].status==='missing documents'}],
+ ['A number read with low confidence holds the file until a person checks it',async()=>{await clean();return L.iby['APP-1044'].status==='needs a check'&&L.low.length===1}],
+ ['After the correction, self-employed income is the average of two tax notices ($116,000)',async()=>{await clean();await run('e',fill(ACTION('confirm'),{DOC:'D030',FIELD:'annual_income',VALUE:117200,WHO:'Mei'}));await load();return L.iby['APP-1044'].status==='ready'&&near(L.income.find(i=>i.app_id==='APP-1044').documented_income,116000)}],
+ ['Uploading both documents makes APP-1043 ready, with income from the employment letter',async()=>{await clean();for(const t of ['bank_statement','employment_letter'])await run('e',fill(ACTION('upload'),{APP:'APP-1043',TYPE:t}));await load();return L.iby['APP-1043'].status==='ready'&&near(L.income.find(i=>i.app_id==='APP-1043').documented_income,108000)}],
+ ['Stress test: qualifying rate is the greater of contract + 2% or 5.25%',async()=>{await clean();return L.ratios.every(r=>near(r.qualifying_rate,Math.max(r.contract_rate+2,5.25)))}],
+ ['Mortgage insurance premium follows the LTV band (APP-1042, 90% LTV: 3.10%)',async()=>near(L.rby['APP-1042'].insurance_premium,0.031)&&L.rby['APP-1045'].insurance_premium===0],
+ ['The payment uses Canadian semi-annual compounding (checked independently)',async()=>{const r=L.rby['APP-1042'];const rm=Math.pow(1+r.qualifying_rate/200,1/6)-1,n=r.amort_years*12;return near(r.payment_m,r.loan*rm/(1-Math.pow(1+rm,-n)),0.01)}],
+ ['An income more than 5% below what was stated is flagged (APP-1042: 13%)',async()=>near(L.rby['APP-1042'].worst_mismatch,0.1326,0.001)],
+ ['Documented income breaks TDS; stated income would hide it',async()=>{const a=L.rby['APP-1042'].tds>POL.TDS_MAX;await run('e',fill(ACTION('set_basis'),{APP:'APP-1042',BASIS:'stated',WHO:'eval'}));await load();return a&&L.rby['APP-1042'].tds<=POL.TDS_MAX}],
+ ['Routing: a TDS breach under 2 points goes to a senior underwriter',async()=>{await clean();return L.routing['APP-1042'].approval_level==='Senior underwriter'}],
+ ['Routing: a bigger breach goes to the credit committee',async()=>{POL.TDS_MAX=0.42;await load();const ok=L.routing['APP-1042'].approval_level==='Credit committee';POL.TDS_MAX=0.44;await load();return ok}],
+ ['The suggested condition (pay off the car loan) brings TDS under the limit',async()=>{await clean();const fx=await tdsWithout('APP-1042');await run('e',fill(ACTION('pay_off'),{APP:'APP-1042',DEBT:fx.debt}));await load();return fx.debt==='Car loan'&&L.rby['APP-1042'].tds<=POL.TDS_MAX&&L.rby['APP-1042'].breaches===''}],
+ ['The assistant can never approve, decline or price a file',async()=>['assistant_approves_file','assistant_declines_file','assistant_sets_rate'].every(a=>!act('Assistant',a).ok)],
+ ['Nothing goes to a broker unreviewed, and Luc cannot approve a credit-committee exception',async()=>!act('Mei','send_to_broker_unreviewed').ok&&!act('Luc','approve_exception_committee').ok&&act('Luc','approve_exception_senior').ok],
+ ['Value: pilot touch time is lower and its 95% range stays below zero',async()=>{const v=await q('e',strip(fill(SQL('value'))));const p=v.find(x=>x.grp==='pilot'),c=v.find(x=>x.grp==='control');const d=p.touch_min-c.touch_min,se=Math.sqrt(p.touch_sd**2/p.files+c.touch_sd**2/c.files);return d+1.96*se<0}],
+ ['Guardrail: quality-check defects are no worse in the pilot',async()=>{const v=await q('e',strip(fill(SQL('value'))));return v.find(x=>x.grp==='pilot').qa_defect_rate<=v.find(x=>x.grp==='control').qa_defect_rate}],
+];
+let EV=null;
+async function runEvals(){const keepST=JSON.parse(JSON.stringify(ST)),keepPOL={...POL};const T=['docs_live','confirmations','debts_live','income_basis'];
+  for(const t of T)await q('backup',`CREATE OR REPLACE TABLE bk_${t} AS SELECT * FROM ${t}`);
+  const res=[];for(const [name,fn] of EVALS){let ok=false,err='';try{ok=!!(await fn())}catch(e){err=e.message}res.push({name,ok,err})}
+  for(const t of T)await q('restore',`CREATE OR REPLACE TABLE ${t} AS SELECT * FROM bk_${t}`);
+  ST=keepST;POL=keepPOL;await loadAll();EV=res;render();return res}
+window.runEvals=runEvals;
+
+/* ---------- under the hood ---------- */
+function recordTable(n=60){return ST.record.length?`<table><tr><th>When</th><th>Who</th><th>What</th><th>Level</th><th>Why</th></tr>${ST.record.slice(0,n).map(r=>`<tr><td>${r.time}</td><td>${h(r.who)}</td><td>${h(r.what)}</td><td><span class="pill ${r.level==='Asks first'?'warn':'ok'}">${r.level}</span></td><td class="note">${h(r.why)}</td></tr>`).join('')}</table>`:'<p class="note">Nothing yet.</p>'}
+function under(){const sl=(k,l,mn,mx,st)=>`<label style="display:flex;gap:8px;align-items:center;margin:4px 0"><span style="width:300px">${l}</span><input type="range" min="${mn}" max="${mx}" step="${st}" value="${POL[k]}" onchange="setPol('${k}',this.value)"><b>${POL[k]}</b></label>`;
+  return `<div class="card"><b>Under the hood</b><p class="note">Everything behind the journeys. DuckDB ${h(ver)} runs in this tab; nothing leaves it.</p><button class="b s" onclick="resetDemo()">Reset the demo</button></div>
+  <div class="card"><b>Policy simulation</b> <span class="pill warn">asks first: head of underwriting</span>${sl('GDS_MAX','GDS limit',0.32,0.45,0.01)}${sl('TDS_MAX','TDS limit',0.38,0.5,0.01)}${sl('MIN_CONF','Confidence needed before a number is trusted',0.6,0.99,0.01)}${sl('RATE','Underwriter cost ($/hour)',30,100,5)}${sl('AI_COST','AI cost per file ($)',0,10,0.2)}</div>
+  <div class="card"><b>Every file</b><table><tr><th>File</th><th>Status</th><th>LTV</th><th>Qualifying rate</th><th>Payment</th><th>Income used</th><th>GDS</th><th>TDS</th><th>Breaches</th><th>Approval level</th></tr>${L.ratios.map(r=>`<tr><td>${r.app_id}</td><td>${statusPill(L.iby[r.app_id].status)}</td><td>${pct(r.ltv,0)}</td><td>${r.qualifying_rate.toFixed(2)}%</td><td>${money(r.payment_m)}</td><td>${money(r.income_used)}</td><td>${pct(r.gds)}</td><td>${pct(r.tds)}</td><td>${h(r.breaches)}</td><td>${h(L.routing[r.app_id].approval_level)}</td></tr>`).join('')}</table>
+   <p class="note">Ratios for files that aren't ready are shown here for reviewers only; underwriters never see them until the file passes intake.</p></div>
+  <div class="card"><b>Permissions</b><table><tr><th>Action</th><th>Level</th><th>Who</th><th></th></tr>${Object.entries(PERMS).map(([a,p])=>`<tr><td>${a}</td><td><span class="pill ${p.level==='Never'?'bad':p.level==='Asks first'?'warn':'ok'}">${p.level}</span></td><td>${p.who.join(', ')||'nobody'}</td><td>${p.level==='Never'?`<button class="b s" onclick="never('${a}')">Try it</button>`:''}</td></tr>`).join('')}</table>
+   <p class="note">Action log (newest first)</p><table><tr><th>When</th><th>Who</th><th>Action</th><th>Result</th></tr>${ST.api.slice(0,12).map(a=>`<tr><td>${a.time}</td><td>${h(a.actor)}</td><td>${a.action}</td><td><span class="pill ${a.ok?'ok':'bad'}">${a.ok?'allowed':'rejected'}</span> <span class="note">${h(a.reason)}</span></td></tr>`).join('')}</table></div>
+  <div class="card"><b>Decision record</b>${recordTable()}</div>
+  <div class="card"><b>Queries (latest first)</b>${qlog.slice(0,14).map(x=>`<details><summary>${h(x.label)} · ${x.n} rows · ${x.ms.toFixed(1)} ms</summary><pre>${h(x.sql)}</pre></details>`).join('')}</div>`}
+
+/* ---------- render ---------- */
+const TABS=[['mei','Mei · Operations'],['raj','Raj · Broker'],['hana','Hana · Underwriter'],['luc','Luc · Senior underwriter'],['value','Value: pilot vs control'],['evals','Evals'],['under','Under the hood']];
+function render(){
+  $('nav').innerHTML=TABS.map(([k,l])=>`<button class="${ST.tab===k?'on':''}" onclick="tab('${k}')">${l}</button>`).join('');
+  $('st-db').textContent='DuckDB '+ver+' in your browser';$('st-db').className='pill ok';
+  const rd=L.intake.filter(r=>r.status==='ready').length;$('st-q').textContent=`${rd} of ${L.intake.length} files ready for underwriting`;$('st-q').className='pill '+(rd===L.intake.length?'ok':'warn');
+  const intro={mei:'Mei runs intake in operations: documents in, files ready for underwriting.',raj:'Raj is a mortgage broker who sends files to Maple Ridge.',hana:'Hana is an underwriter. She judges every file.',luc:'Luc is a senior underwriter. He approves exceptions within his authority.',value:'For the head of underwriting: did the pilot earn the right to scale?'};
+  const T=ST.tab;const body=T==='mei'?mei():T==='raj'?raj():T==='hana'?hana():T==='luc'?luc():T==='value'?value():T==='under'?under():
+   EV?`<div class="card"><div class="big">${EV.filter(e=>e.ok).length} of ${EV.length} evals pass</div><p class="note">Each eval starts from a clean queue, runs the real SQL, then the demo goes back to where you were.</p><button class="b s" onclick="runEvals()">Run again</button></div><div class="card"><table><tr><th>#</th><th>Eval</th><th></th></tr>${EV.map((e,i)=>`<tr><td>${i+1}</td><td>${h(e.name)}${e.err?`<div class="note">${h(e.err)}</div>`:''}</td><td><span class="pill ${e.ok?'ok':'bad'}">${e.ok?'PASS':'FAIL'}</span></td></tr>`).join('')}</table></div>`:'<div class="card">Running evals…</div>';
+  $('main').innerHTML=(intro[T]?`<p class="note">${intro[T]}</p>`:'')+body;
+}
+async function loadAll(){await load()}
+
+/* ---------- start ---------- */
+(async()=>{
+  try{await startDB();
+    for(const f of ['files','applicants','debts','required_docs','docs','fields','history'])await db.registerFileText(f+'.csv',$('csv-'+f).textContent.trim());
+    await run('Load sample data',fill(SQL('load'),{DIR:''}));await run('Reset',SQL('reset'));await loadAll();render();window.__ready=true}
+  catch(e){$('main').innerHTML=`<div class="card bad">Couldn't start: ${h(e.message)}. Serve the folder over HTTP (see README "Run it locally").</div>`;window.__ready='error';console.error(e)}
+})();
+window.__api={get ST(){return ST},get L(){return L},runEvals};
+</script>
+</body></html>

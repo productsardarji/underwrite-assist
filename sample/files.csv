@@ -1,0 +1,7 @@
+app_id,broker,purpose,price,down_payment,contract_rate,amort_years,tax_m,heat_m,condo_m,credit_score
+APP-1041,Raj Malhotra,purchase,640000,128000,4.39,25,310,110,0,762
+APP-1042,Raj Malhotra,purchase,780000,78000,4.49,25,380,120,0,781
+APP-1043,Raj Malhotra,purchase,455000,45500,4.59,25,240,90,410,724
+APP-1044,Dana Brooks,purchase,520000,104000,4.39,25,275,100,0,748
+APP-1045,Dana Brooks,purchase,910000,227500,4.29,30,460,140,0,802
+APP-1046,Dana Brooks,purchase,395000,39500,4.69,25,210,85,360,688
