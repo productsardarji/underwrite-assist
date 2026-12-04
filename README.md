@@ -2,7 +2,7 @@
 
 > Mortgage files arrive with missing documents, numbers re-keyed by hand, and exceptions chased by email. **Underwrite Assist puts AI into the underwriting workflow where it saves real effort (reading documents, chasing what's missing, summarizing files and drafting exceptions) while underwriters keep every judgment and decision, and it proves the value with a pilot against a control group.**
 
-**Live demo:** `https://productsardarji.github.io/underwrite-assist/` (turn on GitHub Pages: Settings → Pages → branch `main`, folder `/ (root)`). Or run it locally (section 25).
+**Live demo:** `https://productsardarji.github.io/underwrite-assist/` Or run it locally (section 25).
 
 **Built around real people:** Mei (operations analyst), Raj (mortgage broker), Hana (underwriter) and Luc (senior underwriter), plus a Value view for the head of underwriting. Each one's actions show up for the others. Maple Ridge Lending, the people and all data are invented.
 
